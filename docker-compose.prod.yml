@@ -1,0 +1,29 @@
+# 生产编排:agent + web(共用 mall 的 postgres,不在此起数据库)
+# 镜像由 GitHub Actions 构建后 push 到 ACR,这里只 pull 不 build。
+# 运行:export IMAGE_TAG=<gitSHA> && docker compose --env-file .env.prod -f docker-compose.prod.yml up -d
+services:
+  agent:
+    image: ${REGISTRY}/emotional-companion-agent:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    env_file: .env.prod
+    # 容器内访问宿主机(mall 的 postgres 监听宿主 5432)
+    extra_hosts:
+      - 'host.docker.internal:host-gateway'
+    ports:
+      - '4112:4112'
+    healthcheck:
+      test: ['CMD', 'node', '-e', "fetch('http://127.0.0.1:4112/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  web:
+    image: ${REGISTRY}/emotional-companion-web:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    env_file: .env.prod
+    ports:
+      - '3001:3000'
+    depends_on:
+      agent:
+        condition: service_healthy
