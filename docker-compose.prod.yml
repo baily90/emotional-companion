@@ -6,9 +6,9 @@ services:
     image: ${REGISTRY}/emotional-companion-agent:${IMAGE_TAG:-latest}
     restart: unless-stopped
     env_file: .env.prod
-    # 容器内访问宿主机(mall 的 postgres 监听宿主 5432)
-    extra_hosts:
-      - 'host.docker.internal:host-gateway'
+    networks:
+      - default
+      - mall_net
     ports:
       - '4112:4112'
     healthcheck:
@@ -27,3 +27,8 @@ services:
     depends_on:
       agent:
         condition: service_healthy
+
+networks:
+  mall_net:
+    external: true
+    name: mall_default
