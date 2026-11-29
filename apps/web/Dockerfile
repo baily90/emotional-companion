@@ -4,6 +4,9 @@ WORKDIR /app
 COPY package*.json ./
 RUN npm ci
 COPY . .
+# 构建时注入浏览器直连的 WS 地址(生产域名)
+ARG NEXT_PUBLIC_AGENT_WS_URL
+ENV NEXT_PUBLIC_AGENT_WS_URL=${NEXT_PUBLIC_AGENT_WS_URL}
 RUN npm run build
 
 # ===== 运行阶段(standalone 输出,镜像小)=====
