@@ -28,7 +28,10 @@ export const companionAgent = new Agent({
       connectionString: process.env.DATABASE_URL!,
     }),
     options: {
-      lastMessages: 20,                       // 近期上下文
+      // 按 token 预算截断上下文(比 lastMessages 条数更精确)
+      messageHistory: {
+        maxTokens: 8000, // 完整 prompt 的 token 预算(含系统指令、历史、当前轮)
+      },
       workingMemory: {                        // 记住用户
         enabled: true,
         scope: 'resource',

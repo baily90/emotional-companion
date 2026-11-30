@@ -23,10 +23,12 @@ export function createFrame(appId: string, status: number, audio: string): strin
   });
 }
 
-// 解析讯飞返回结果,返回 { text, pgs, status }
-export function parseResult(msg: any): { text: string; pgs?: string; status?: number } {
-  const wsArr = msg.data?.result?.ws ?? [];
+// 解析讯飞返回结果,返回 { text, pgs, rg, sn, status }
+// rg:动态修正的替换范围(替换第 rg[0]~rg[1] 次返回的结果);sn:结果序号
+export function parseResult(msg: any): { text: string; pgs?: string; rg?: number[]; sn?: number; status?: number } {
+  const r = msg.data?.result ?? {};
+  const wsArr = r.ws ?? [];
   let text = '';
   for (const w of wsArr) for (const cw of w.cw ?? []) text += cw.w ?? '';
-  return { text, pgs: msg.data?.result?.pgs, status: msg.data?.status };
+  return { text, pgs: r.pgs, rg: r.rg, sn: r.sn, status: msg.data?.status };
 }

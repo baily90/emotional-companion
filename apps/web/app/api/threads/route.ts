@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { MastraClient } from '@mastra/client-js';
+import { getPhoneFromRequest } from '@/lib/auth';
 
 const client = new MastraClient({
   baseUrl: process.env.MASTRA_API_URL || 'http://localhost:4112',
@@ -7,6 +8,12 @@ const client = new MastraClient({
 
 // 删除会话(清理后端 memory)
 export async function DELETE(req: Request) {
+  // 认证:从 token 解析手机号
+  const phone = getPhoneFromRequest(req);
+  if (!phone) {
+    return NextResponse.json({ error: '未登录' }, { status: 401 });
+  }
+
   try {
     const { threadId } = await req.json();
     if (!threadId) return NextResponse.json({ error: '缺少 threadId' }, { status: 400 });

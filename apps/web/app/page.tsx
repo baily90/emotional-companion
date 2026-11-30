@@ -1,5 +1,8 @@
 'use client';
 import { useState, useRef, useEffect } from 'react';
+import { useRouter } from 'next/navigation';
+import { NEU, neuRaised, neuRaisedSm, neuInset, neuInsetSm, neuCircle, neuCircleSm, neuAccentButton, neuAccentBubble, neuRecording } from '@/lib/neu';
+import { IconMenu, IconClose, IconPlus, IconTrash, IconSettings, IconLogout, IconSoundOn, IconSoundOff, IconMic, IconStop, AvatarUser } from '@/components/icons';
 
 type Msg = { role: 'user' | 'assistant'; content: string };
 
@@ -14,7 +17,7 @@ type Mode = 'idle' | 'listening' | 'speaking' | 'thinking' | 'playing';
 const SPEECH_THRESHOLD = 0.02;   // RMS 能量阈值,超过视为"有人在说话"
 const SILENCE_MS = 1100;         // 静音持续多久判定"说完了"
 const MIN_SPEECH_MS = 400;       // 最短有效语音,过滤噪声误触发
-const MAX_RECORD_MS = 20000;     // 最长录音保护,防止一直不发送
+const MAX_RECORD_MS = 55000;     // 最长录音保护(讯飞 iat 单次上限 60s,留余量)
 const ASR_FRAME_BYTES = 1280;    // 讯飞每帧 1280 字节(40ms @16kHz 16bit)
 const VOICE_ONSET_FRAMES = 3;    // 连续多少帧(每帧约128ms)有声音才判定"在说话",过滤键盘/物品瞬态声
 
@@ -51,12 +54,28 @@ function saveJSON(key: string, value: unknown) {
   try { localStorage.setItem(key, JSON.stringify(value)); } catch {}
 }
 
+// 请求头:附带登录 token(若有)
+function authHeaders(): Record<string, string> {
+  const token = localStorage.getItem('token');
+  return token ? { Authorization: 'Bearer ' + token } : {};
+}
+
 function genId(): string {
   try { return crypto.randomUUID(); } catch { return 't-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8); }
 }
 function newTitle(): string {
   const d = new Date();
   return `对话 ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+// 从 ISO 时间生成会话标题
+function formatTime(iso: string): string {
+  const d = new Date(iso);
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mi = String(d.getMinutes()).padStart(2, '0');
+  return `对话 ${mm}-${dd} ${hh}:${mi}`;
 }
 
 // 三种语气(带反差)
@@ -94,7 +113,7 @@ export default function Home() {
   threadIdRef.current = currentThreadId;
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
-  const lastActivityRef = useRef(Date.now());
+  const lastValidInputRef = useRef(Date.now()); // 最后一次有效输入(识别出文字)时间,用于语音模式空闲自动关闭
 
   // 麦克风/音频资源
   const audioCtxRef = useRef<AudioContext | null>(null);
@@ -122,27 +141,54 @@ export default function Home() {
     voiceFrames: 0,
   });
 
-  // 初始化:加载设置 + 会话列表
+  const router = useRouter();
+
+  // 路由守卫:未登录则跳转登录页
+  useEffect(() => {
+    if (!localStorage.getItem('token')) {
+      router.push('/login');
+    }
+  }, [router]);
+
+  // 退出登录
+  function logout() {
+    if (!window.confirm('确定退出登录吗?')) return;
+    localStorage.removeItem('token');
+    localStorage.removeItem('phone');
+    router.push('/login');
+  }
+
+  // 初始化:加载设置 + 会话列表(会话从后端按用户加载)
   useEffect(() => {
     const savedSettings = loadJSON<Settings | null>('companion.settings', null);
     if (savedSettings?.nickname) setSettings(savedSettings);
 
-    const savedSessions = loadJSON<Session[] | null>('companion.sessions', null);
-    if (Array.isArray(savedSessions) && savedSessions.length > 0) {
-      setSessions(savedSessions);
-      setCurrentThreadId(savedSessions[0].id);
-    } else {
-      // 首次:默认会话沿用旧的固定 thread(local-thread),把历史迁移过来
-      const s: Session = { id: 'local-thread', title: '历史对话', createdAt: Date.now() };
-      setSessions([s]);
-      setCurrentThreadId(s.id);
-    }
+    fetch('/api/conversations', {
+      headers: { ...authHeaders() },
+    })
+      .then((r) => r.json())
+      .then((data) => {
+        const threads = (data.threads ?? []) as { id: string; title: string; createdAt: string }[];
+        if (threads.length > 0) {
+          const list: Session[] = threads.map((t) => ({
+            id: t.id,
+            title: t.title || formatTime(t.createdAt),
+            createdAt: new Date(t.createdAt).getTime(),
+          }));
+          setSessions(list);
+          setCurrentThreadId(list[0].id);
+        } else {
+          const s: Session = { id: genId(), title: newTitle(), createdAt: Date.now() };
+          setSessions([s]);
+          setCurrentThreadId(s.id);
+        }
+      })
+      .catch(() => {
+        const s: Session = { id: genId(), title: newTitle(), createdAt: Date.now() };
+        setSessions([s]);
+        setCurrentThreadId(s.id);
+      });
   }, []);
-
-  // 会话变化时持久化
-  useEffect(() => {
-    if (sessions.length > 0) saveJSON('companion.sessions', sessions);
-  }, [sessions]);
 
   // 设置变化时持久化
   useEffect(() => {
@@ -154,7 +200,9 @@ export default function Home() {
     if (!currentThreadId) return;
     let cancelled = false;
     const welcome: Msg = { role: 'assistant', content: '你好呀,我是你的陪伴伙伴。点下面的🎤,或者打字跟我说说话吧。' };
-    fetch('/api/history?thread=' + encodeURIComponent(currentThreadId))
+    fetch('/api/history?thread=' + encodeURIComponent(currentThreadId), {
+      headers: { ...authHeaders() },
+    })
       .then((r) => r.json())
       .then((data) => {
         if (cancelled) return;
@@ -207,6 +255,8 @@ export default function Home() {
 
   // 回到「待机监听」或「空闲」:取决于麦克风是否还开着
   function backToListening() {
+    // 助手回合结束回到「等你说话」:重置 30s 计时,给你完整 30 秒
+    lastValidInputRef.current = Date.now();
     if (streamRef.current) {
       vadRef.current.mode = 'listening';
       setMode('listening');
@@ -247,8 +297,8 @@ export default function Home() {
     if (!isPlayingRef.current) playNextInQueue();
   }
 
-  // 把文字发给后端(agent 流式 + 分段 TTS),消费 SSE;showUser 负责把用户消息上屏
-  async function requestReply(text: string, showUser: (t: string) => void) {
+  // 把文字发给后端(agent 流式 + 分段 TTS),消费 SSE;用户消息由调用方先上屏
+  async function requestReply(text: string) {
     const ac = new AbortController();
     abortRef.current = ac;
     let replyText = '';
@@ -259,10 +309,9 @@ export default function Home() {
     try {
       const res = await fetch('/api/voice', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
         body: JSON.stringify({
           text,
-          resource: 'local-user',
           thread: threadIdRef.current,
           nickname: settingsRef.current.nickname,
           tone: settingsRef.current.tone,
@@ -287,9 +336,7 @@ export default function Home() {
           let data: any;
           try { data = JSON.parse(line.slice(5).trim()); } catch { continue; }
 
-          if (data.type === 'recognized') {
-            showUser(data.text);
-          } else if (data.type === 'textDelta') {
+          if (data.type === 'textDelta') {
             replyText += data.text;
             setStreamingReply(replyText);
           } else if (data.type === 'sentence') {
@@ -323,10 +370,21 @@ export default function Home() {
 
   // 语音识别完成后的回复:流式 ASR 已把最终文字上到实时字幕,这里再把它固化为用户消息
   function sendVoice(text: string) {
-    requestReply(text, (t) => {
-      setMessages((m) => [...m, { role: 'user', content: t }]);
+    // 丢弃无意义输入(空白/纯标点),不提交、不调接口
+    const t = text.trim();
+    if (!t || !/[\u4e00-\u9fffA-Za-z0-9]/.test(t)) {
+      // 无有效输入:清掉字幕、回到监听,但不重置 30s 计时(避免杂音续命)
       setLiveTranscript('');
-    });
+      const m: Mode = streamRef.current ? 'listening' : 'idle';
+      vadRef.current.mode = m;
+      setMode(m);
+      return;
+    }
+    lastValidInputRef.current = Date.now();
+    // ASR 出最终结果就立即固化为用户消息,不等后端回显;续说/打断时前半句不丢
+    setMessages((m) => [...m, { role: 'user', content: t }]);
+    setLiveTranscript('');
+    requestReply(t);
   }
 
   // 发送 pending 中能凑成完整帧的音频
@@ -445,7 +503,6 @@ export default function Home() {
     // 更新连续有声音的帧计数
     if (voiced) {
       v.voiceFrames++;
-      lastActivityRef.current = Date.now();
     } else v.voiceFrames = 0;
 
     if (v.mode === 'listening') {
@@ -508,6 +565,7 @@ export default function Home() {
       audioCtxRef.current = ctx;
       procRef.current = proc;
       pendingPcmRef.current = new Uint8Array(0);
+      lastValidInputRef.current = Date.now();
       vadRef.current.mode = 'listening';
       setMode('listening');
     } catch (e) {
@@ -552,11 +610,12 @@ export default function Home() {
 
   // 删除会话
   function deleteSession(id: string) {
+    if (!window.confirm('确定删除这个会话吗?')) return;
     const next = sessions.filter((s) => s.id !== id);
     setSessions(next);
     fetch('/api/threads', {
       method: 'DELETE',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
       body: JSON.stringify({ threadId: id }),
     }).catch(() => {});
     if (id === currentThreadId) {
@@ -570,13 +629,13 @@ export default function Home() {
     }
   }
 
-  // 空闲自动关闭麦克风(静默 5 分钟)
+  // 语音模式 30 秒无有效输入自动关闭(有效输入=识别出文字,杂乱声音不计入)
   useEffect(() => {
     const timer = setInterval(() => {
-      if (vadRef.current.mode === 'listening' && Date.now() - lastActivityRef.current > 5 * 60 * 1000) {
+      if (streamRef.current && Date.now() - lastValidInputRef.current > 30 * 1000) {
         stopListening();
       }
-    }, 30000);
+    }, 5000);
     return () => clearInterval(timer);
   }, []);
 
@@ -586,103 +645,104 @@ export default function Home() {
     if (!msg || vadRef.current.mode === 'thinking' || vadRef.current.mode === 'speaking') return;
     setMessages((m) => [...m, { role: 'user', content: msg }]);
     setInput('');
-    // showUser 为空:用户消息已在上面上屏
-    requestReply(msg, () => {});
+    lastValidInputRef.current = Date.now();
+    requestReply(msg);
   }
 
   const busy = mode === 'thinking';
 
   return (
-    <div style={{ display: 'flex', height: '100vh', background: '#f5f6f8' }}>
+    <div style={{ display: 'flex', height: '100vh', background: NEU.bg, color: NEU.text }}>
       {/* 会话列表 sidebar(覆盖式 + 遮罩) */}
       {sidebarOpen && (
         <>
-          <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.35)', zIndex: 90 }} onClick={() => setSidebarOpen(false)} />
-          <aside style={{ position: 'fixed', left: 0, top: 0, bottom: 0, width: 280, background: '#fff', boxShadow: '2px 0 12px rgba(0,0,0,0.12)', display: 'flex', flexDirection: 'column', zIndex: 91 }}>
-          <div style={{ padding: '14px 16px', borderBottom: '1px solid #eee', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <span style={{ fontSize: 15, fontWeight: 600 }}>会话列表</span>
-            <button onClick={() => setSidebarOpen(false)} style={{ border: 'none', background: 'none', fontSize: 18, cursor: 'pointer', color: '#999' }}>✕</button>
-          </div>
-          <button
-            onClick={newSession}
-            style={{ margin: 12, padding: '10px', borderRadius: 10, border: '1px solid #4f8cff', background: '#eaf1ff', color: '#4f8cff', fontSize: 14, cursor: 'pointer', fontWeight: 600 }}
-          >
-            ＋ 新建对话
-          </button>
-          <div style={{ flex: 1, overflowY: 'auto', padding: '0 8px 8px' }}>
-            {sessions.map((s) => (
-              <div
-                key={s.id}
-                onClick={() => switchSession(s.id)}
-                style={{
-                  padding: '10px 12px',
-                  borderRadius: 10,
-                  cursor: 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: 6,
-                  background: s.id === currentThreadId ? '#f0f4ff' : 'transparent',
-                  marginBottom: 2,
-                }}
-              >
-                <span style={{ fontSize: 14, color: s.id === currentThreadId ? '#4f8cff' : '#333', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {s.title}
-                </span>
-                <button
-                  onClick={(e) => { e.stopPropagation(); deleteSession(s.id); }}
-                  title="删除会话"
-                  style={{ border: 'none', background: 'none', fontSize: 14, cursor: 'pointer', opacity: 0.4, flexShrink: 0 }}
+          <div style={{ position: 'fixed', inset: 0, background: 'rgba(90,80,70,0.35)', zIndex: 90 }} onClick={() => setSidebarOpen(false)} />
+          <aside style={{ position: 'fixed', left: 0, top: 0, bottom: 0, width: 280, display: 'flex', flexDirection: 'column', zIndex: 91, padding: 16, borderRadius: '0 22px 22px 0', ...neuRaised }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '4px 6px 14px' }}>
+              <span style={{ fontSize: 16, fontWeight: 600 }}>会话列表</span>
+              <button onClick={() => setSidebarOpen(false)} style={{ border: 'none', cursor: 'pointer', color: NEU.textSub, width: 30, height: 30, ...neuCircleSm }}><IconClose size={14} /></button>
+            </div>
+            <button
+              onClick={newSession}
+              style={{ marginBottom: 14, padding: '12px', borderRadius: 14, border: 'none', fontSize: 14, cursor: 'pointer', fontWeight: 600, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, ...neuAccentButton }}
+            >
+              <IconPlus size={16} />
+              新建对话
+            </button>
+            <div style={{ flex: 1, overflowY: 'auto', padding: '2px 4px' }}>
+              {sessions.map((s) => (
+                <div
+                  key={s.id}
+                  onClick={() => switchSession(s.id)}
+                  style={{
+                    padding: '11px 12px',
+                    borderRadius: 12,
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 6,
+                    marginBottom: 8,
+                    ...(s.id === currentThreadId ? { background: NEU.accentSoft, color: NEU.accentDeep, boxShadow: neuInsetSm.boxShadow } : { color: NEU.text }),
+                  }}
                 >
-                  🗑
-                </button>
-              </div>
-            ))}
-          </div>
+                  <span style={{ fontSize: 14, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {s.title}
+                  </span>
+                  <button
+                    onClick={(e) => { e.stopPropagation(); deleteSession(s.id); }}
+                    title="删除会话"
+                    style={{ border: 'none', background: 'none', cursor: 'pointer', opacity: 0.5, flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                  >
+                    <IconTrash size={15} />
+                  </button>
+                </div>
+              ))}
+            </div>
           </aside>
         </>
       )}
 
       {/* 设置面板(modal) */}
       {settingsOpen && (
-        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.35)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 100 }} onClick={() => setSettingsOpen(false)}>
-          <div style={{ width: 360, maxWidth: '90vw', background: '#fff', borderRadius: 16, padding: 20, boxShadow: '0 8px 30px rgba(0,0,0,0.15)' }} onClick={(e) => e.stopPropagation()}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
-              <span style={{ fontSize: 16, fontWeight: 600 }}>设置</span>
-              <button onClick={() => setSettingsOpen(false)} style={{ border: 'none', background: 'none', fontSize: 18, cursor: 'pointer', color: '#999' }}>✕</button>
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(90,80,70,0.35)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 100 }} onClick={() => setSettingsOpen(false)}>
+          <div style={{ width: 360, maxWidth: '92vw', padding: 22, borderRadius: 22, ...neuRaised }} onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 18 }}>
+              <span style={{ fontSize: 17, fontWeight: 600 }}>设置</span>
+              <button onClick={() => setSettingsOpen(false)} style={{ border: 'none', cursor: 'pointer', color: NEU.textSub, width: 30, height: 30, ...neuCircleSm }}><IconClose size={14} /></button>
             </div>
 
             <div style={{ marginBottom: 18 }}>
-              <label style={{ fontSize: 13, color: '#666', display: 'block', marginBottom: 6 }}>智能体昵称</label>
+              <label style={{ fontSize: 13, color: NEU.textSub, display: 'block', marginBottom: 8 }}>智能体昵称</label>
               <input
                 value={settings.nickname}
                 onChange={(e) => setSettings((p) => ({ ...p, nickname: e.target.value }))}
                 placeholder="给 TA 起个名字"
-                style={{ width: '100%', padding: '10px 14px', borderRadius: 10, border: '1px solid #e5e7eb', fontSize: 15, outline: 'none', boxSizing: 'border-box' }}
+                style={{ width: '100%', padding: '12px 14px', borderRadius: 14, border: 'none', fontSize: 15, outline: 'none', boxSizing: 'border-box', color: NEU.text, ...neuInset }}
               />
             </div>
 
-            <div style={{ marginBottom: 6 }}>
-              <label style={{ fontSize: 13, color: '#666', display: 'block', marginBottom: 8 }}>语气风格</label>
+            <div style={{ marginBottom: 8 }}>
+              <label style={{ fontSize: 13, color: NEU.textSub, display: 'block', marginBottom: 8 }}>语气风格</label>
               {TONE_OPTIONS.map((t) => (
                 <div
                   key={t.id}
                   onClick={() => setSettings((p) => ({ ...p, tone: t.id }))}
                   style={{
-                    padding: '10px 12px',
-                    borderRadius: 10,
-                    border: settings.tone === t.id ? '2px solid #4f8cff' : '1px solid #eee',
+                    padding: '11px 12px',
+                    borderRadius: 12,
                     cursor: 'pointer',
                     display: 'flex',
                     alignItems: 'center',
                     gap: 10,
                     marginBottom: 8,
+                    ...(settings.tone === t.id ? { background: NEU.accentSoft, boxShadow: neuInsetSm.boxShadow } : {}),
                   }}
                 >
                   <span style={{ fontSize: 20 }}>{t.emoji}</span>
                   <div>
-                    <div style={{ fontSize: 14, fontWeight: 600, color: settings.tone === t.id ? '#4f8cff' : '#333' }}>{t.label}</div>
-                    <div style={{ fontSize: 12, color: '#999' }}>{t.desc}</div>
+                    <div style={{ fontSize: 14, fontWeight: 600, color: settings.tone === t.id ? NEU.accentDeep : NEU.text }}>{t.label}</div>
+                    <div style={{ fontSize: 12, color: NEU.textSub }}>{t.desc}</div>
                   </div>
                 </div>
               ))}
@@ -690,7 +750,7 @@ export default function Home() {
 
             <button
               onClick={() => setSettingsOpen(false)}
-              style={{ width: '100%', padding: '11px', borderRadius: 10, border: 'none', background: '#4f8cff', color: '#fff', fontSize: 15, cursor: 'pointer', fontWeight: 600, marginTop: 10 }}
+              style={{ width: '100%', padding: '12px', borderRadius: 14, border: 'none', fontSize: 15, cursor: 'pointer', fontWeight: 600, marginTop: 10, ...neuAccentButton }}
             >
               完成
             </button>
@@ -700,95 +760,94 @@ export default function Home() {
 
       {/* 主聊天界面 */}
       <div style={{ flex: 1, maxWidth: 640, margin: '0 auto', display: 'flex', flexDirection: 'column', width: '100%' }}>
-        <header style={{ padding: '12px 16px', background: '#fff', boxShadow: '0 1px 3px rgba(0,0,0,0.06)', display: 'flex', alignItems: 'center', gap: 10 }}>
-          <button onClick={() => setSidebarOpen(true)} title="会话列表" style={{ border: 'none', background: 'none', fontSize: 20, cursor: 'pointer', padding: 4 }}>☰</button>
-          <div style={{ width: 40, height: 40, borderRadius: '50%', background: '#ffe1ee', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 22 }}>🌸</div>
+        <header style={{ padding: '12px 16px', display: 'flex', alignItems: 'center', gap: 10 }}>
+          <button onClick={() => setSidebarOpen(true)} title="会话列表" style={{ border: 'none', cursor: 'pointer', padding: 0, width: 40, height: 40, color: NEU.text, ...neuCircle }}><IconMenu size={20} /></button>
+          <div style={{ width: 42, height: 42, borderRadius: '50%', background: NEU.accentSoft, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 22 }}>🌸</div>
           <div style={{ flex: 1 }}>
-            <h1 style={{ margin: 0, fontSize: 17 }}>{settings.nickname || '小暖'}</h1>
-            <div style={{ fontSize: 12, color: '#999' }}>温柔的情感陪伴</div>
+            <h1 style={{ margin: 0, fontSize: 17, color: NEU.text }}>{settings.nickname || '小暖'}</h1>
+            <div style={{ fontSize: 12, color: NEU.textSub }}>温柔的情感陪伴</div>
           </div>
-          <button onClick={() => setSettingsOpen(true)} title="设置" style={{ border: 'none', background: 'none', fontSize: 20, cursor: 'pointer', padding: 4 }}>⚙️</button>
+          <button onClick={() => setSettingsOpen(true)} title="设置" style={{ border: 'none', cursor: 'pointer', padding: 0, width: 34, height: 34, color: NEU.text, ...neuCircleSm }}><IconSettings size={16} /></button>
+          <button onClick={logout} title="退出登录" style={{ border: 'none', cursor: 'pointer', padding: 0, width: 34, height: 34, opacity: 0.7, color: NEU.text, ...neuCircleSm }}><IconLogout size={15} /></button>
           <button
             onClick={() => setVoiceOn(!voiceOn)}
             title={voiceOn ? '关闭语音播报' : '开启语音播报'}
-            style={{ border: '1px solid #eee', background: '#fff', borderRadius: 18, padding: '6px 12px', cursor: 'pointer', fontSize: 16 }}
+            style={{ border: 'none', cursor: 'pointer', padding: 0, width: 34, height: 34, color: NEU.text, ...neuCircleSm }}
           >
-            {voiceOn ? '🔊' : '🔇'}
+            {voiceOn ? <IconSoundOn size={15} /> : <IconSoundOff size={15} />}
           </button>
         </header>
 
-      <div style={{ flex: 1, overflowY: 'auto', padding: '16px 16px 8px' }}>
-        {messages.map((m, i) => (
-          <div key={i} style={{ marginBottom: 14, display: 'flex', gap: 8, alignItems: 'flex-end', flexDirection: m.role === 'user' ? 'row-reverse' : 'row' }}>
-            <div style={{ width: 32, height: 32, borderRadius: '50%', background: m.role === 'user' ? '#4f8cff' : '#ffe1ee', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 16, flexShrink: 0 }}>
-              {m.role === 'user' ? '🙂' : '🌸'}
+        <div style={{ flex: 1, overflowY: 'auto', padding: '16px 16px 8px' }}>
+          {messages.map((m, i) => (
+            <div key={i} style={{ marginBottom: 14, display: 'flex', gap: 8, alignItems: 'flex-end', flexDirection: m.role === 'user' ? 'row-reverse' : 'row' }}>
+              <div style={{ width: 34, height: 34, borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 16, flexShrink: 0, ...(m.role === 'user' ? { background: NEU.accent, color: '#fff' } : { background: NEU.accentSoft }) }}>
+                {m.role === 'user' ? <AvatarUser size={22} /> : '🌸'}
+              </div>
+              <div
+                style={{
+                  maxWidth: '78%',
+                  padding: '11px 15px',
+                  borderRadius: 16,
+                  whiteSpace: 'pre-wrap',
+                  lineHeight: 1.6,
+                  ...(m.role === 'user' ? neuAccentBubble : neuRaisedSm),
+                }}
+              >
+                {m.content}
+              </div>
             </div>
-            <div
-              style={{
-                maxWidth: '78%',
-                padding: '10px 14px',
-                borderRadius: 14,
-                background: m.role === 'user' ? '#4f8cff' : '#fff',
-                color: m.role === 'user' ? '#fff' : '#333',
-                whiteSpace: 'pre-wrap',
-                lineHeight: 1.6,
-                boxShadow: '0 1px 2px rgba(0,0,0,0.05)',
-              }}
-            >
-              {m.content}
+          ))}
+          {liveTranscript && (
+            <div style={{ marginBottom: 14, display: 'flex', gap: 8, alignItems: 'flex-end', flexDirection: 'row-reverse' }}>
+              <div style={{ width: 34, height: 34, borderRadius: '50%', background: NEU.accent, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}><AvatarUser size={22} /></div>
+              <div style={{ maxWidth: '78%', padding: '11px 15px', borderRadius: 16, background: NEU.accentSoft, color: NEU.accentDeep, whiteSpace: 'pre-wrap', lineHeight: 1.6, boxShadow: neuInsetSm.boxShadow }}>
+                {liveTranscript}▌
+              </div>
             </div>
-          </div>
-        ))}
-        {liveTranscript && (
-          <div style={{ marginBottom: 14, display: 'flex', gap: 8, alignItems: 'flex-end', flexDirection: 'row-reverse' }}>
-            <div style={{ width: 32, height: 32, borderRadius: '50%', background: '#4f8cff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 16, flexShrink: 0 }}>🙂</div>
-            <div style={{ maxWidth: '78%', padding: '10px 14px', borderRadius: 14, background: '#eaf1ff', color: '#4f8cff', whiteSpace: 'pre-wrap', lineHeight: 1.6 }}>
-              {liveTranscript}▌
+          )}
+          {streamingReply && (
+            <div style={{ marginBottom: 14, display: 'flex', gap: 8, alignItems: 'flex-end' }}>
+              <div style={{ width: 34, height: 34, borderRadius: '50%', background: NEU.accentSoft, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 16, flexShrink: 0 }}>🌸</div>
+              <div style={{ maxWidth: '78%', padding: '11px 15px', borderRadius: 16, whiteSpace: 'pre-wrap', lineHeight: 1.6, color: NEU.text, ...neuRaisedSm }}>
+                {streamingReply}
+              </div>
             </div>
-          </div>
-        )}
-        {streamingReply && (
-          <div style={{ marginBottom: 14, display: 'flex', gap: 8, alignItems: 'flex-end' }}>
-            <div style={{ width: 32, height: 32, borderRadius: '50%', background: '#ffe1ee', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 16, flexShrink: 0 }}>🌸</div>
-            <div style={{ maxWidth: '78%', padding: '10px 14px', borderRadius: 14, background: '#fff', color: '#333', whiteSpace: 'pre-wrap', lineHeight: 1.6, boxShadow: '0 1px 2px rgba(0,0,0,0.05)' }}>
-              {streamingReply}
+          )}
+          {MODE_HINT[mode] && (
+            <div style={{ color: mode === 'speaking' ? NEU.error : NEU.textSub, fontSize: 13, padding: '2px 0 6px', textAlign: 'center' }}>
+              {MODE_HINT[mode]}
             </div>
-          </div>
-        )}
-        {MODE_HINT[mode] && (
-          <div style={{ color: mode === 'speaking' ? '#e33' : mode === 'thinking' ? '#999' : '#888', fontSize: 13, padding: '2px 0 6px' }}>
-            {MODE_HINT[mode]}
-          </div>
-        )}
-        <div ref={bottomRef} />
-      </div>
+          )}
+          <div ref={bottomRef} />
+        </div>
 
-      <form
-        onSubmit={(e) => { e.preventDefault(); send(input); }}
-        style={{ display: 'flex', gap: 8, padding: 12, borderTop: '1px solid #eee', background: '#fff' }}
-      >
-        <input
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          placeholder="或者打字也行…"
-          style={{ flex: 1, padding: '10px 16px', borderRadius: 22, border: '1px solid #e5e7eb', fontSize: 15, outline: 'none', background: '#f5f6f8' }}
-        />
-        <button
-          type="button"
-          onClick={toggleMic}
-          title={mode === 'idle' ? '开始语音对话' : '结束语音对话'}
-          style={{ width: 44, height: 44, borderRadius: '50%', border: 'none', background: mode !== 'idle' ? '#ff5f6d' : '#4f8cff', color: '#fff', fontSize: 18, cursor: 'pointer', flexShrink: 0 }}
+        <form
+          onSubmit={(e) => { e.preventDefault(); send(input); }}
+          style={{ display: 'flex', gap: 10, padding: '12px 16px' }}
         >
-          {mode === 'idle' ? '🎤' : '⏹'}
-        </button>
-        <button
-          type="submit"
-          disabled={busy}
-          style={{ padding: '0 22px', height: 44, borderRadius: 22, border: 'none', background: busy ? '#b8c8ff' : '#4f8cff', color: '#fff', fontSize: 15, cursor: busy ? 'default' : 'pointer' }}
-        >
-          发送
-        </button>
-      </form>
+          <input
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            placeholder="或者打字也行…"
+            style={{ flex: 1, padding: '11px 18px', borderRadius: 22, border: 'none', fontSize: 15, outline: 'none', color: NEU.text, ...neuInset }}
+          />
+          <button
+            type="button"
+            onClick={toggleMic}
+            title={mode === 'idle' ? '开始语音对话' : '结束语音对话'}
+            style={{ width: 44, height: 44, border: 'none', fontSize: 18, cursor: 'pointer', flexShrink: 0, ...(mode !== 'idle' ? neuRecording : neuCircle) }}
+          >
+            {mode === 'idle' ? <IconMic size={20} /> : <IconStop size={20} />}
+          </button>
+          <button
+            type="submit"
+            disabled={busy}
+            style={{ padding: '0 22px', height: 44, borderRadius: 22, border: 'none', fontSize: 15, fontWeight: 600, cursor: busy ? 'default' : 'pointer', ...(busy ? { background: NEU.accentSoft, color: NEU.accentDeep, boxShadow: neuInset.boxShadow } : neuAccentButton) }}
+          >
+            发送
+          </button>
+        </form>
       </div>
     </div>
   );

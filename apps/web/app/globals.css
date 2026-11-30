@@ -1,0 +1,80 @@
+:root {
+  --neu-bg: #e7e1da;
+  --neu-text: #5f5850;
+  --neu-text-sub: #a0968c;
+  --neu-accent: #e5816a;
+  --neu-accent-deep: #cd6a53;
+  --neu-accent-soft: #f5ddd5;
+  --neu-error: #d9534f;
+  --neu-light: rgba(255, 255, 255, 0.9);
+  --neu-dark: rgba(180, 168, 156, 0.55);
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: var(--neu-bg);
+  color: var(--neu-text);
+  font-family: system-ui, -apple-system, sans-serif;
+  overscroll-behavior: none;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+/* 新拟态通用类(统一阴影/背景) */
+.neu-raised {
+  background: var(--neu-bg);
+  box-shadow: 9px 9px 18px var(--neu-dark), -9px -9px 18px var(--neu-light);
+}
+.neu-raised-sm {
+  background: var(--neu-bg);
+  box-shadow: 4px 4px 10px var(--neu-dark), -4px -4px 10px var(--neu-light);
+}
+.neu-inset {
+  background: var(--neu-bg);
+  box-shadow: inset 5px 5px 10px var(--neu-dark), inset -5px -5px 10px var(--neu-light);
+}
+.neu-inset-sm {
+  background: var(--neu-bg);
+  box-shadow: inset 3px 3px 6px var(--neu-dark), inset -3px -3px 6px var(--neu-light);
+}
+.neu-circle {
+  background: var(--neu-bg);
+  box-shadow: 6px 6px 12px var(--neu-dark), -6px -6px 12px var(--neu-light);
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.neu-circle-sm {
+  background: var(--neu-bg);
+  box-shadow: 3px 3px 7px var(--neu-dark), -3px -3px 7px var(--neu-light);
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.neu-accent-btn {
+  background: var(--neu-accent);
+  color: #fff;
+  box-shadow: 5px 5px 12px var(--neu-dark), -5px -5px 12px var(--neu-light);
+}
+.neu-accent-bubble {
+  background: var(--neu-accent);
+  color: #fff;
+  box-shadow: 4px 4px 10px var(--neu-dark), -4px -4px 10px var(--neu-light);
+}
+.neu-recording {
+  background: var(--neu-error);
+  color: #fff;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: inset 4px 4px 8px rgba(0, 0, 0, 0.25), inset -4px -4px 8px var(--neu-light);
+}

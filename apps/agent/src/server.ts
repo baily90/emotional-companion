@@ -39,7 +39,7 @@ const { upgradeWebSocket, injectWebSocket } = createNodeWebSocket({ app });
 // 流式 ASR WebSocket:前端音频帧 → 转发讯飞 → 识别结果回推前端
 app.get('/api/ws/asr', upgradeWebSocket(() => {
   let xf: WebSocket | null = null;
-  let acc = ''; // 累积识别文本
+  const iatResult: (string | null)[] = []; // 官方动态修正:按 sn 索引存文本,rpl 用 rg 置空被替换的结果
   let closed = false;
 
   const close = () => {
@@ -59,9 +59,13 @@ app.get('/api/ws/asr', upgradeWebSocket(() => {
           ws.send(JSON.stringify({ type: 'error', error: `讯飞错误 ${msg.code}: ${msg.message}` }));
           return;
         }
-        const { text, pgs, status } = parseResult(msg);
-        if (pgs === 'rpl') acc = text;      // 替换:返回的是完整累积文本
-        else if (pgs === 'apd') acc += text; // 追加
+        const { text, pgs, rg, sn, status } = parseResult(msg);
+        // 讯飞官方动态修正算法:rpl 只替换 rg 范围内的结果,分句时不会把前半句覆盖掉
+        iatResult[sn!] = text;
+        if (pgs === 'rpl' && Array.isArray(rg)) {
+          for (const i of rg) iatResult[i] = null;
+        }
+        const acc = iatResult.filter(Boolean).join('');
 
         if (status === 2) {
           ws.send(JSON.stringify({ type: 'final', text: acc }));

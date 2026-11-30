@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { MastraClient } from '@mastra/client-js';
+import { getPhoneFromRequest } from '@/lib/auth';
 
 const client = new MastraClient({
   baseUrl: process.env.MASTRA_API_URL || 'http://localhost:4112',
@@ -21,8 +22,14 @@ function extractText(m: any): string {
 
 // 拉取对话历史(agent 的 memory 已持久化)
 export async function GET(req: Request) {
+  // 认证:从 token 解析手机号作为 resource
+  const phone = getPhoneFromRequest(req);
+  if (!phone) {
+    return NextResponse.json({ messages: [], error: '未登录' }, { status: 401 });
+  }
+
   const { searchParams } = new URL(req.url);
-  const resource = searchParams.get('resource') || 'local-user';
+  const resource = phone; // 用户隔离:resource = 手机号
   const thread = searchParams.get('thread') || 'local-thread';
 
   try {

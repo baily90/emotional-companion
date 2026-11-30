@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { MastraClient } from '@mastra/client-js';
 import { synthesize } from '@/lib/tts';
+import { getPhoneFromRequest } from '@/lib/auth';
 
 const client = new MastraClient({
   baseUrl: process.env.MASTRA_API_URL || 'http://localhost:4112',
@@ -46,17 +47,23 @@ function buildPersona(nickname: string, tone: string): string {
 
 // 语音接口(流式 SSE):输入文字(前端流式 ASR 已识别好)→ agent 流式 → 按句 MiniMax TTS → 逐句推音频
 export async function POST(req: Request) {
-  let text: string, resource: string, thread: string, nickname: string, tone: string;
+  // 认证:从 token 解析手机号作为 resource
+  const phone = getPhoneFromRequest(req);
+  if (!phone) {
+    return NextResponse.json({ error: '未登录' }, { status: 401 });
+  }
+
+  let text: string, thread: string, nickname: string, tone: string;
   try {
     const body = await req.json();
     text = body.text ?? '';
-    resource = body.resource || 'local-user';
     thread = body.thread || 'local-thread';
     nickname = body.nickname ?? '';
     tone = body.tone ?? 'gentle';
   } catch {
     return NextResponse.json({ error: '请求体格式错误' }, { status: 400 });
   }
+  const resource = phone; // 用户隔离:resource = 手机号
 
   const encoder = new TextEncoder();
   const stream = new ReadableStream({
@@ -128,6 +135,17 @@ export async function POST(req: Request) {
           }
         } finally {
           req.signal.removeEventListener('abort', onAbort);
+        }
+
+        // 新会话自动设置标题(第一条消息前 15 字)
+        if (!stopped) {
+          try {
+            const memThread = client.getMemoryThread({ threadId: thread, agentId: 'companion' });
+            const info: any = await memThread.get();
+            if (!info?.title) {
+              await memThread.update({ title: text.slice(0, 15), agentId: 'companion' } as any);
+            }
+          } catch {}
         }
 
         // 3. flush 剩余文本(客户端已断开则跳过)
