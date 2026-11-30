@@ -18,6 +18,7 @@ body {
   color: var(--neu-text);
   font-family: system-ui, -apple-system, sans-serif;
   overscroll-behavior: none;
+  touch-action: manipulation;
 }
 
 * {

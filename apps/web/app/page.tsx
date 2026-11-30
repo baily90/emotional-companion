@@ -20,6 +20,8 @@ const MIN_SPEECH_MS = 400;       // 最短有效语音,过滤噪声误触发
 const MAX_RECORD_MS = 55000;     // 最长录音保护(讯飞 iat 单次上限 60s,留余量)
 const ASR_FRAME_BYTES = 1280;    // 讯飞每帧 1280 字节(40ms @16kHz 16bit)
 const VOICE_ONSET_FRAMES = 3;    // 连续多少帧(每帧约128ms)有声音才判定"在说话",过滤键盘/物品瞬态声
+// 静音音频(用户手势中播放一次,解锁移动端自动播放限制)
+const SILENT_WAV = 'data:audio/wav;base64,UklGRmQGAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YUAGAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
 
 // Float32 → 16bit PCM
 function floatTo16BitPCM(float32: Float32Array): Int16Array {
@@ -120,6 +122,8 @@ export default function Home() {
   const procRef = useRef<ScriptProcessorNode | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const currentAudioRef = useRef<HTMLAudioElement | null>(null);
+  const ttsPlayerRef = useRef<HTMLAudioElement | null>(null); // 持久化播放器(移动端自动播放限制需复用同一元素)
+  const audioUnlockedRef = useRef(false); // 是否已解锁自动播放
 
   // 流式音频播放队列 + 后端请求中断
   const audioQueueRef = useRef<string[]>([]);
@@ -224,8 +228,24 @@ export default function Home() {
     if (a) {
       a.onended = null;
       a.pause();
+      a.removeAttribute('src');
       currentAudioRef.current = null;
     }
+  }
+
+  // 获取持久化的 TTS 播放器
+  function getTtsPlayer(): HTMLAudioElement {
+    if (!ttsPlayerRef.current) ttsPlayerRef.current = new Audio();
+    return ttsPlayerRef.current;
+  }
+
+  // 在用户手势中调用:播放一段静音,解锁移动端(Safari/微信)自动播放限制(只解锁一次)
+  function unlockAudio() {
+    if (audioUnlockedRef.current) return;
+    audioUnlockedRef.current = true;
+    const a = getTtsPlayer();
+    a.src = SILENT_WAV;
+    a.play().then(() => { a.pause(); a.removeAttribute('src'); }).catch(() => {});
   }
 
   function closeAsrWs() {
@@ -273,7 +293,8 @@ export default function Home() {
       return;
     }
     isPlayingRef.current = true;
-    const audio = new Audio('data:audio/mp3;base64,' + next);
+    const audio = getTtsPlayer();
+    audio.src = 'data:audio/mp3;base64,' + next;
     currentAudioRef.current = audio;
     vadRef.current.mode = 'playing';
     setMode('playing');
@@ -543,6 +564,7 @@ export default function Home() {
 
   // 开启对话模式(常驻麦克风)
   async function startListening() {
+    unlockAudio();
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: {
@@ -643,6 +665,7 @@ export default function Home() {
   function send(text: string) {
     const msg = text.trim();
     if (!msg || vadRef.current.mode === 'thinking' || vadRef.current.mode === 'speaking') return;
+    unlockAudio();
     setMessages((m) => [...m, { role: 'user', content: msg }]);
     setInput('');
     lastValidInputRef.current = Date.now();
@@ -652,7 +675,7 @@ export default function Home() {
   const busy = mode === 'thinking';
 
   return (
-    <div style={{ display: 'flex', height: '100vh', background: NEU.bg, color: NEU.text }}>
+    <div style={{ display: 'flex', height: '100dvh', background: NEU.bg, color: NEU.text }}>
       {/* 会话列表 sidebar(覆盖式 + 遮罩) */}
       {sidebarOpen && (
         <>
@@ -760,7 +783,7 @@ export default function Home() {
 
       {/* 主聊天界面 */}
       <div style={{ flex: 1, maxWidth: 640, margin: '0 auto', display: 'flex', flexDirection: 'column', width: '100%' }}>
-        <header style={{ padding: '12px 16px', display: 'flex', alignItems: 'center', gap: 10 }}>
+        <header style={{ padding: 'calc(12px + env(safe-area-inset-top)) 16px 12px', display: 'flex', alignItems: 'center', gap: 10 }}>
           <button onClick={() => setSidebarOpen(true)} title="会话列表" style={{ border: 'none', cursor: 'pointer', padding: 0, width: 40, height: 40, color: NEU.text, ...neuCircle }}><IconMenu size={20} /></button>
           <div style={{ width: 42, height: 42, borderRadius: '50%', background: NEU.accentSoft, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 22 }}>🌸</div>
           <div style={{ flex: 1 }}>
@@ -824,7 +847,7 @@ export default function Home() {
 
         <form
           onSubmit={(e) => { e.preventDefault(); send(input); }}
-          style={{ display: 'flex', gap: 10, padding: '12px 16px' }}
+          style={{ display: 'flex', gap: 10, padding: '12px 16px calc(12px + env(safe-area-inset-bottom))' }}
         >
           <input
             value={input}

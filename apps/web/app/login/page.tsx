@@ -54,7 +54,7 @@ export default function Login() {
   };
 
   return (
-    <div style={{ width: '100%',minHeight: '100vh', display: 'flex', flexDirection: 'column', alignItems: 'center', background: NEU.bg, padding: '20vh 20px 0', boxSizing: 'border-box' }}>
+    <div style={{ width: '100%',minHeight: '100dvh', display: 'flex', flexDirection: 'column', alignItems: 'center', background: NEU.bg, padding: '20vh 20px 0', boxSizing: 'border-box' }}>
       <div style={{ width: '100%', maxWidth: 500, padding: '34px 30px', borderRadius: 26, boxSizing: 'border-box' , ...neuRaised }}>
         <div style={{ textAlign: 'center', marginBottom: 26 }}>
           <div style={{ width: 64, height: 64, margin: '0 auto 12px', fontSize: 32, ...neuCircle }}>🌸</div>
