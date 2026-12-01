@@ -1,7 +1,8 @@
 import 'dotenv/config';
 import { Agent } from '@mastra/core/agent';
 import { Memory } from '@mastra/memory';
-import { PostgresStore } from '@mastra/pg';
+import { PostgresStore, PgVector } from '@mastra/pg';
+import { ModelRouterEmbeddingModel } from '@mastra/core/llm';
 
 // 温柔陪伴人设
 export const companionAgent = new Agent({
@@ -27,6 +28,16 @@ export const companionAgent = new Agent({
       id: 'companion-storage',
       connectionString: process.env.DATABASE_URL!,
     }),
+    vector: new PgVector({
+      id: 'companion-vector',
+      connectionString: process.env.DATABASE_URL!,
+    }),
+    embedder: new ModelRouterEmbeddingModel({
+      providerId: 'siliconflow',
+      modelId: 'BAAI/bge-m3',
+      url: 'https://api.siliconflow.cn/v1',
+      apiKey: process.env.SILICONFLOW_API_KEY,
+    }),
     options: {
       // 按 token 预算截断上下文(比 lastMessages 条数更精确)
       messageHistory: {
@@ -40,6 +51,11 @@ export const companionAgent = new Agent({
 - 喜好：
 - 心情/近况：
 - 重要的事：`,
+      },
+      semanticRecall: {                       // 语义检索(跨会话长期记忆)
+        topK: 3,                              // 检索最相关的 3 条
+        messageRange: 2,                      // 每条前后各带 2 条上下文
+        scope: 'resource',                    // 跨该用户的所有会话检索
       },
     },
   }),
