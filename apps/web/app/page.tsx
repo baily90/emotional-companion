@@ -2,13 +2,15 @@
 import { useState, useRef, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { NEU, neuRaised, neuRaisedSm, neuInset, neuInsetSm, neuCircle, neuCircleSm, neuAccentButton, neuAccentBubble, neuRecording } from '@/lib/neu';
-import { IconMenu, IconClose, IconPlus, IconTrash, IconSettings, IconLogout, IconSoundOn, IconSoundOff, IconMic, IconStop, AvatarUser } from '@/components/icons';
+import { IconMenu, IconClose, IconPlus, IconTrash, IconSettings, IconLogout, IconSoundOn, IconSoundOff, IconMic, IconStop, IconPlay, AvatarUser } from '@/components/icons';
+import { VOICE_GROUPS, getVoiceTone, TONE_OPTIONS, DEFAULT_VOICE_ID, type Tone } from '@/lib/voices';
 
 type Msg = { role: 'user' | 'assistant'; content: string };
 
-type Tone = 'gentle' | 'playful' | 'tsundere';
 type Session = { id: string; title: string; createdAt: number };
-type Settings = { nickname: string; tone: Tone };
+type Settings = { nickname: string; voiceId: string; tone: Tone | 'auto' };
+
+const DEFAULT_SETTINGS: Settings = { nickname: '小暖', voiceId: DEFAULT_VOICE_ID, tone: 'auto' };
 
 // 对话状态机
 type Mode = 'idle' | 'listening' | 'speaking' | 'thinking' | 'playing';
@@ -81,11 +83,6 @@ function formatTime(iso: string): string {
 }
 
 // 三种语气(带反差)
-const TONE_OPTIONS: { id: Tone; label: string; desc: string; emoji: string }[] = [
-  { id: 'gentle', label: '温柔治愈', desc: '轻声细语,像老朋友', emoji: '🌸' },
-  { id: 'playful', label: '俏皮毒舌', desc: '爱开玩笑,刀子嘴豆腐心', emoji: '😜' },
-  { id: 'tsundere', label: '高冷傲娇', desc: '话少戳心,外冷内热', emoji: '🧊' },
-];
 
 const MODE_HINT: Record<Mode, string> = {
   idle: '',
@@ -104,9 +101,14 @@ export default function Home() {
   const [liveTranscript, setLiveTranscript] = useState('');
   const [sessions, setSessions] = useState<Session[]>([]);
   const [currentThreadId, setCurrentThreadId] = useState('');
-  const [settings, setSettings] = useState<Settings>({ nickname: '小暖', tone: 'gentle' });
+  const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [activeVoiceGroup, setActiveVoiceGroup] = useState('female'); // 当前音色分组 tab(女声/男声/童声)
+  const [previewingId, setPreviewingId] = useState<string | null>(null); // 正在试听的音色 id
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const previewAudioRef = useRef<HTMLAudioElement | null>(null);
+  const previewSeqRef = useRef(0); // 试听请求序号,用于取消过期请求(保证只播最后一次)
   const bottomRef = useRef<HTMLDivElement>(null);
 
   const voiceOnRef = useRef(true);
@@ -165,7 +167,7 @@ export default function Home() {
   // 初始化:加载设置 + 会话列表(会话从后端按用户加载)
   useEffect(() => {
     const savedSettings = loadJSON<Settings | null>('companion.settings', null);
-    if (savedSettings?.nickname) setSettings(savedSettings);
+    if (savedSettings?.nickname) setSettings({ ...DEFAULT_SETTINGS, ...savedSettings });
 
     fetch('/api/conversations', {
       headers: { ...authHeaders() },
@@ -335,7 +337,8 @@ export default function Home() {
           text,
           thread: threadIdRef.current,
           nickname: settingsRef.current.nickname,
-          tone: settingsRef.current.tone,
+          tone: settingsRef.current.tone === 'auto' ? getVoiceTone(settingsRef.current.voiceId) : settingsRef.current.tone,
+          voiceId: settingsRef.current.voiceId,
         }),
         signal: ac.signal,
       });
@@ -613,6 +616,47 @@ export default function Home() {
     else stopListening();
   }
 
+  // 试听音色:调用预览接口,播放固定样本句(用序号取消过期请求,保证只播最后一次)
+  async function previewVoice(voiceId: string) {
+    const cur = previewAudioRef.current;
+    if (cur) { cur.onended = null; cur.pause(); previewAudioRef.current = null; }
+    if (previewingId === voiceId && !previewLoading) { setPreviewingId(null); return; }
+    const seq = ++previewSeqRef.current;
+    setPreviewingId(voiceId);
+    setPreviewLoading(true);
+    try {
+      const res = await fetch('/api/voice/preview', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        body: JSON.stringify({ voiceId }),
+      });
+      const data = await res.json();
+      if (!data.audio) throw new Error(data.error || '预览失败');
+      if (seq !== previewSeqRef.current) return; // 已有更新的预览请求,丢弃本次
+      const audio = new Audio('data:audio/mp3;base64,' + data.audio);
+      previewAudioRef.current = audio;
+      audio.onended = () => { if (seq === previewSeqRef.current) setPreviewingId(null); };
+      await audio.play();
+      if (seq === previewSeqRef.current) setPreviewLoading(false);
+    } catch {
+      if (seq === previewSeqRef.current) {
+        setPreviewLoading(false);
+        setPreviewingId(null);
+      }
+    }
+  }
+
+  // 关闭设置弹窗时停止试听
+  useEffect(() => {
+    if (!settingsOpen) {
+      previewSeqRef.current++;
+      const cur = previewAudioRef.current;
+      if (cur) { cur.onended = null; cur.pause(); previewAudioRef.current = null; }
+      setPreviewingId(null);
+      setPreviewLoading(false);
+    }
+  }, [settingsOpen]);
+
   // 新建会话
   function newSession() {
     const s: Session = { id: genId(), title: newTitle(), createdAt: Date.now() };
@@ -726,57 +770,115 @@ export default function Home() {
         </>
       )}
 
-      {/* 设置面板(modal) */}
+      {/* 设置面板(响应式:桌面居中卡片 / 移动端底部抽屉) */}
       {settingsOpen && (
-        <div style={{ position: 'fixed', inset: 0, background: 'rgba(90,80,70,0.35)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 100 }} onClick={() => setSettingsOpen(false)}>
-          <div style={{ width: 360, maxWidth: '92vw', padding: 22, borderRadius: 22, ...neuRaised }} onClick={(e) => e.stopPropagation()}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 18 }}>
+        <div className="settings-overlay" onClick={() => setSettingsOpen(false)}>
+          <div className="settings-panel" style={{ ...neuRaised }} onClick={(e) => e.stopPropagation()}>
+            {/* 头部 */}
+            <div style={{ padding: '18px 20px 14px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexShrink: 0 }}>
               <span style={{ fontSize: 17, fontWeight: 600 }}>设置</span>
               <button onClick={() => setSettingsOpen(false)} style={{ border: 'none', cursor: 'pointer', color: NEU.textSub, width: 30, height: 30, ...neuCircleSm }}><IconClose size={14} /></button>
             </div>
 
-            <div style={{ marginBottom: 18 }}>
-              <label style={{ fontSize: 13, color: NEU.textSub, display: 'block', marginBottom: 8 }}>智能体昵称</label>
-              <input
-                value={settings.nickname}
-                onChange={(e) => setSettings((p) => ({ ...p, nickname: e.target.value }))}
-                placeholder="给 TA 起个名字"
-                style={{ width: '100%', padding: '12px 14px', borderRadius: 14, border: 'none', fontSize: 15, outline: 'none', boxSizing: 'border-box', color: NEU.text, ...neuInset }}
-              />
-            </div>
+            {/* 滚动主体 */}
+            <div className="settings-body" style={{ padding: '0 20px' }}>
+              {/* 智能体昵称 */}
+              <div style={{ marginBottom: 16 }}>
+                <label style={{ fontSize: 13, color: NEU.textSub, display: 'block', marginBottom: 8 }}>智能体昵称</label>
+                <input
+                  value={settings.nickname}
+                  onChange={(e) => setSettings((p) => ({ ...p, nickname: e.target.value }))}
+                  placeholder="给 TA 起个名字"
+                  style={{ width: '100%', padding: '12px 14px', borderRadius: 14, border: 'none', fontSize: 15, outline: 'none', boxSizing: 'border-box', color: NEU.text, ...neuInset }}
+                />
+              </div>
 
-            <div style={{ marginBottom: 8 }}>
-              <label style={{ fontSize: 13, color: NEU.textSub, display: 'block', marginBottom: 8 }}>语气风格</label>
-              {TONE_OPTIONS.map((t) => (
-                <div
-                  key={t.id}
-                  onClick={() => setSettings((p) => ({ ...p, tone: t.id }))}
-                  style={{
-                    padding: '11px 12px',
-                    borderRadius: 12,
-                    cursor: 'pointer',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 10,
-                    marginBottom: 8,
-                    ...(settings.tone === t.id ? { background: NEU.accentSoft, boxShadow: neuInsetSm.boxShadow } : {}),
-                  }}
-                >
-                  <span style={{ fontSize: 20 }}>{t.emoji}</span>
-                  <div>
-                    <div style={{ fontSize: 14, fontWeight: 600, color: settings.tone === t.id ? NEU.accentDeep : NEU.text }}>{t.label}</div>
-                    <div style={{ fontSize: 12, color: NEU.textSub }}>{t.desc}</div>
-                  </div>
+              {/* 性格微调 */}
+              <div style={{ marginBottom: 16 }}>
+                <label style={{ fontSize: 13, color: NEU.textSub, display: 'block', marginBottom: 8 }}>性格</label>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                  <button
+                    type="button"
+                    onClick={() => setSettings((p) => ({ ...p, tone: 'auto' }))}
+                    style={{ padding: '8px 14px', borderRadius: 20, border: 'none', fontSize: 13, cursor: 'pointer', ...(settings.tone === 'auto' ? { background: NEU.accentSoft, color: NEU.accentDeep, boxShadow: neuInsetSm.boxShadow } : { background: 'transparent', color: NEU.textSub }) }}
+                  >
+                    跟随音色
+                  </button>
+                  {TONE_OPTIONS.map((t) => (
+                    <button
+                      type="button"
+                      key={t.id}
+                      onClick={() => setSettings((p) => ({ ...p, tone: t.id }))}
+                      style={{ padding: '8px 14px', borderRadius: 20, border: 'none', fontSize: 13, cursor: 'pointer', ...(settings.tone === t.id ? { background: NEU.accentSoft, color: NEU.accentDeep, boxShadow: neuInsetSm.boxShadow } : { background: 'transparent', color: NEU.textSub }) }}
+                    >
+                      {t.label}
+                    </button>
+                  ))}
                 </div>
-              ))}
+              </div>
+
+              {/* 声音(横向 tab 分组 + 试听) */}
+              <div style={{ marginBottom: 8 }}>
+                <label style={{ fontSize: 13, color: NEU.textSub, display: 'block', marginBottom: 8 }}>声音</label>
+                <div style={{ display: 'flex', gap: 8, marginBottom: 10 }}>
+                  {VOICE_GROUPS.map((group) => (
+                    <button
+                      type="button"
+                      key={group.id}
+                      onClick={() => setActiveVoiceGroup(group.id)}
+                      style={{ flex: 1, padding: '10px 0', borderRadius: 12, border: 'none', fontSize: 14, cursor: 'pointer', fontWeight: 600, ...(activeVoiceGroup === group.id ? { background: NEU.accentSoft, color: NEU.accentDeep, boxShadow: neuInsetSm.boxShadow } : { background: 'transparent', color: NEU.textSub }) }}
+                    >
+                      {group.label}
+                    </button>
+                  ))}
+                </div>
+                {VOICE_GROUPS.filter((g) => g.id === activeVoiceGroup).map((group) => (
+                  <div key={group.id}>
+                    {group.voices.map((v) => {
+                      const selected = settings.voiceId === v.id;
+                      const previewing = previewingId === v.id;
+                      return (
+                        <div
+                          key={v.id}
+                          onClick={() => setSettings((p) => ({ ...p, voiceId: v.id }))}
+                          style={{
+                            margin: '0 2px 4px',
+                            padding: '10px 12px',
+                            borderRadius: 12,
+                            cursor: 'pointer',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 8,
+                            ...(selected ? { background: NEU.accentSoft, boxShadow: neuInsetSm.boxShadow } : {}),
+                          }}
+                        >
+                          <span style={{ flex: 1, fontSize: 14, color: selected ? NEU.accentDeep : NEU.text }}>{v.name}</span>
+                          {selected && <span style={{ fontSize: 14, color: NEU.accent }}>✓</span>}
+                          <button
+                            type="button"
+                            onClick={(e) => { e.stopPropagation(); previewVoice(v.id); }}
+                            title={previewing ? '停止' : '试听'}
+                            style={{ border: 'none', cursor: 'pointer', padding: 0, width: 26, height: 26, color: previewing ? NEU.accent : NEU.textSub, ...neuCircleSm }}
+                          >
+                            {previewing ? <IconStop size={11} /> : <IconPlay size={12} />}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ))}
+              </div>
             </div>
 
-            <button
-              onClick={() => setSettingsOpen(false)}
-              style={{ width: '100%', padding: '12px', borderRadius: 14, border: 'none', fontSize: 15, cursor: 'pointer', fontWeight: 600, marginTop: 10, ...neuAccentButton }}
-            >
-              完成
-            </button>
+            {/* 底部 */}
+            <div style={{ padding: '12px 20px calc(20px + env(safe-area-inset-bottom))', flexShrink: 0 }}>
+              <button
+                onClick={() => setSettingsOpen(false)}
+                style={{ width: '100%', padding: '12px', borderRadius: 14, border: 'none', fontSize: 15, cursor: 'pointer', fontWeight: 600, ...neuAccentButton }}
+              >
+                完成
+              </button>
+            </div>
           </div>
         </div>
       )}

@@ -53,13 +53,14 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: '未登录' }, { status: 401 });
   }
 
-  let text: string, thread: string, nickname: string, tone: string;
+  let text: string, thread: string, nickname: string, tone: string, voiceId: string;
   try {
     const body = await req.json();
     text = body.text ?? '';
     thread = body.thread || 'local-thread';
     nickname = body.nickname ?? '';
     tone = body.tone ?? 'gentle';
+    voiceId = body.voiceId ?? 'female-shaonv';
   } catch {
     return NextResponse.json({ error: '请求体格式错误' }, { status: 400 });
   }
@@ -126,7 +127,7 @@ export async function POST(req: Request) {
                 const { done: sentences, rest } = extractSentences(buffer);
                 buffer = rest;
                 for (const s of sentences) {
-                  const audioBuf = await synthesize(s);
+                  const audioBuf = await synthesize(s, voiceId);
                   send({ type: 'sentence', text: s, audio: audioBuf.toString('base64') });
                 }
               }
@@ -152,7 +153,7 @@ export async function POST(req: Request) {
         if (!stopped) {
           const remaining = buffer.trim();
           if (remaining) {
-            const audioBuf = await synthesize(remaining);
+            const audioBuf = await synthesize(remaining, voiceId);
             send({ type: 'sentence', text: remaining, audio: audioBuf.toString('base64') });
           }
           send({ type: 'done' });

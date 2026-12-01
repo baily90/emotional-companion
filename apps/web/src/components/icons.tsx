@@ -112,6 +112,14 @@ export function IconStop({ size = 20 }: IconProps) {
   );
 }
 
+export function IconPlay({ size = 20 }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor">
+      <path d="M8 5.14v13.72c0 .8.87 1.3 1.56.9l10.55-6.86c.66-.43.66-1.37 0-1.8L9.56 4.24c-.69-.4-1.56.1-1.56.9z" />
+    </svg>
+  );
+}
+
 export function IconSend({ size = 20 }: IconProps) {
   return (
     <svg {...lineProps(size)}>

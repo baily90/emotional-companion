@@ -1,8 +1,8 @@
 // MiniMax TTS:文字 → 音频 Buffer
-export async function synthesize(text: string): Promise<Buffer> {
+export async function synthesize(text: string, voiceId: string = 'female-shaonv'): Promise<Buffer> {
   const groupId = process.env.MINIMAX_GROUP_ID;
   const apiKey = process.env.MINIMAX_API_KEY;
-  const url = `https://api.minimax.chat/v1/t2a_v2?GroupId=${groupId}`;
+  const url = `https://api.minimax.cn/v1/t2a_v2?GroupId=${groupId}`;
 
   const res = await fetch(url, {
     method: 'POST',
@@ -11,10 +11,10 @@ export async function synthesize(text: string): Promise<Buffer> {
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({
-      model: 'speech-01-turbo',
+      model: 'speech-2.8-turbo',
       text,
       stream: false,
-      voice_setting: { voice_id: 'female-shaonv', speed: 1.0, vol: 1.0, pitch: 0 },
+      voice_setting: { voice_id: voiceId, speed: 1.0, vol: 1.0, pitch: 0 },
       audio_setting: { sample_rate: 32000, format: 'mp3' },
     }),
   });
