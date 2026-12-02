@@ -94,7 +94,6 @@ const MODE_HINT: Record<Mode, string> = {
 
 export default function Home() {
   const [messages, setMessages] = useState<Msg[]>([]);
-  const [input, setInput] = useState('');
   const [mode, setMode] = useState<Mode>('idle');
   const [voiceOn, setVoiceOn] = useState(true);
   const [streamingReply, setStreamingReply] = useState('');
@@ -109,6 +108,9 @@ export default function Home() {
   const [previewLoading, setPreviewLoading] = useState(false);
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
   const previewSeqRef = useRef(0); // 试听请求序号,用于取消过期请求(保证只播最后一次)
+  const [memoryOpen, setMemoryOpen] = useState(false); // 记忆面板
+  const [profile, setProfile] = useState<string | null>(null); // 小暖记住的画像
+  const [memoryLoading, setMemoryLoading] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
 
   const voiceOnRef = useRef(true);
@@ -657,6 +659,36 @@ export default function Home() {
     }
   }, [settingsOpen]);
 
+  // 打开记忆面板:读取画像
+  async function openMemory() {
+    setMemoryOpen(true);
+    setMemoryLoading(true);
+    setProfile(null);
+    try {
+      const res = await fetch('/api/memory/profile', { headers: { ...authHeaders() } });
+      const data = await res.json();
+      setProfile(data.memory ?? '');
+    } catch {
+      setProfile('');
+    } finally {
+      setMemoryLoading(false);
+    }
+  }
+
+  // 清除记忆(二次确认)
+  async function clearMemory() {
+    if (!window.confirm('确定要让小暖忘记关于你的一切吗?此操作不可恢复')) return;
+    setMemoryLoading(true);
+    try {
+      await fetch('/api/memory/clear', { method: 'POST', headers: { ...authHeaders() } });
+      setProfile('');
+    } catch {
+      // 清除失败静默,保留原画像
+    } finally {
+      setMemoryLoading(false);
+    }
+  }
+
   // 新建会话
   function newSession() {
     const s: Session = { id: genId(), title: newTitle(), createdAt: Date.now() };
@@ -705,26 +737,14 @@ export default function Home() {
     return () => clearInterval(timer);
   }, []);
 
-  // 文字发送(同样走流式回复 + 语音播报)
-  function send(text: string) {
-    const msg = text.trim();
-    if (!msg || vadRef.current.mode === 'thinking' || vadRef.current.mode === 'speaking') return;
-    unlockAudio();
-    setMessages((m) => [...m, { role: 'user', content: msg }]);
-    setInput('');
-    lastValidInputRef.current = Date.now();
-    requestReply(msg);
-  }
-
-  const busy = mode === 'thinking';
 
   return (
     <div style={{ display: 'flex', height: '100dvh', background: NEU.bg, color: NEU.text }}>
       {/* 会话列表 sidebar(覆盖式 + 遮罩) */}
       {sidebarOpen && (
         <>
-          <div style={{ position: 'fixed', inset: 0, background: 'rgba(90,80,70,0.35)', zIndex: 90 }} onClick={() => setSidebarOpen(false)} />
-          <aside style={{ position: 'fixed', left: 0, top: 0, bottom: 0, width: 280, display: 'flex', flexDirection: 'column', zIndex: 91, padding: 16, borderRadius: '0 22px 22px 0', ...neuRaised }}>
+          <div style={{ position: 'fixed', inset: 0, background: 'rgba(60,70,85,0.35)', zIndex: 90 }} onClick={() => setSidebarOpen(false)} />
+          <aside style={{ position: 'fixed', left: 0, top: 0, bottom: 0, width: 280, display: 'flex', flexDirection: 'column', zIndex: 91, padding: 16, borderRadius: '0 22px 22px 0', background: NEU.bg }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '4px 6px 14px' }}>
               <span style={{ fontSize: 16, fontWeight: 600 }}>会话列表</span>
               <button onClick={() => setSidebarOpen(false)} style={{ border: 'none', cursor: 'pointer', color: NEU.textSub, width: 30, height: 30, ...neuCircleSm }}><IconClose size={14} /></button>
@@ -770,18 +790,18 @@ export default function Home() {
         </>
       )}
 
-      {/* 设置面板(响应式:桌面居中卡片 / 移动端底部抽屉) */}
+      {/* 设置面板(右侧抽屉) */}
       {settingsOpen && (
-        <div className="settings-overlay" onClick={() => setSettingsOpen(false)}>
-          <div className="settings-panel" style={{ ...neuRaised }} onClick={(e) => e.stopPropagation()}>
+        <div className="drawer-overlay" onClick={() => setSettingsOpen(false)}>
+          <div className="drawer-panel" style={{ background: NEU.bg }} onClick={(e) => e.stopPropagation()}>
             {/* 头部 */}
-            <div style={{ padding: '18px 20px 14px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexShrink: 0 }}>
-              <span style={{ fontSize: 17, fontWeight: 600 }}>设置</span>
+            <div style={{ padding: '16px 16px 12px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexShrink: 0 }}>
+              <span style={{ fontSize: 16, fontWeight: 600 }}>设置</span>
               <button onClick={() => setSettingsOpen(false)} style={{ border: 'none', cursor: 'pointer', color: NEU.textSub, width: 30, height: 30, ...neuCircleSm }}><IconClose size={14} /></button>
             </div>
 
             {/* 滚动主体 */}
-            <div className="settings-body" style={{ padding: '0 20px' }}>
+            <div className="panel-body" style={{ padding: '0 20px' }}>
               {/* 智能体昵称 */}
               <div style={{ marginBottom: 16 }}>
                 <label style={{ fontSize: 13, color: NEU.textSub, display: 'block', marginBottom: 8 }}>智能体昵称</label>
@@ -868,6 +888,16 @@ export default function Home() {
                   </div>
                 ))}
               </div>
+
+              {/* 记忆入口 */}
+              <button
+                type="button"
+                onClick={() => { setSettingsOpen(false); openMemory(); }}
+                style={{ width: '100%', padding: '12px 14px', borderRadius: 12, border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: 'transparent', color: NEU.text, fontSize: 14, fontWeight: 600 }}
+              >
+                <span>记忆</span>
+                <span style={{ color: NEU.textSub, fontSize: 13 }}>小暖记住的你 ›</span>
+              </button>
             </div>
 
             {/* 底部 */}
@@ -877,6 +907,33 @@ export default function Home() {
                 style={{ width: '100%', padding: '12px', borderRadius: 14, border: 'none', fontSize: 15, cursor: 'pointer', fontWeight: 600, ...neuAccentButton }}
               >
                 完成
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 记忆面板(底部 actionsheet) */}
+      {memoryOpen && (
+        <div className="sheet-overlay" onClick={() => setMemoryOpen(false)}>
+          <div className="sheet-panel" style={{ ...neuRaised }} onClick={(e) => e.stopPropagation()}>
+            <div style={{ padding: '18px 20px 14px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexShrink: 0 }}>
+              <span style={{ fontSize: 17, fontWeight: 600 }}>记忆</span>
+              <button onClick={() => setMemoryOpen(false)} style={{ border: 'none', cursor: 'pointer', color: NEU.textSub, width: 30, height: 30, ...neuCircleSm }}><IconClose size={14} /></button>
+            </div>
+            <div className="panel-body" style={{ padding: '0 20px' }}>
+              <label style={{ fontSize: 13, color: NEU.textSub, display: 'block', marginBottom: 8 }}>小暖记住的你</label>
+              <div style={{ padding: '14px 16px', borderRadius: 14, minHeight: 120, whiteSpace: 'pre-wrap', fontSize: 14, lineHeight: 1.7, color: NEU.text, wordBreak: 'break-word', ...neuInset }}>
+                {memoryLoading ? '加载中…' : profile && profile.trim() ? profile : '小暖还没记住关于你的任何事。'}
+              </div>
+            </div>
+            <div style={{ padding: '12px 20px calc(20px + env(safe-area-inset-bottom))', flexShrink: 0 }}>
+              <button
+                type="button"
+                onClick={clearMemory}
+                style={{ width: '100%', padding: '12px', borderRadius: 14, border: 'none', fontSize: 15, cursor: 'pointer', fontWeight: 600, background: NEU.error, color: '#fff', boxShadow: '5px 5px 12px rgba(163, 177, 198, 0.6), -5px -5px 12px rgba(255, 255, 255, 0.85)' }}
+              >
+                清除全部记忆
               </button>
             </div>
           </div>
@@ -947,32 +1004,26 @@ export default function Home() {
           <div ref={bottomRef} />
         </div>
 
-        <form
-          onSubmit={(e) => { e.preventDefault(); send(input); }}
-          style={{ display: 'flex', gap: 10, padding: '12px 16px calc(12px + env(safe-area-inset-bottom))' }}
-        >
-          <input
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            placeholder="或者打字也行…"
-            style={{ flex: 1, padding: '11px 18px', borderRadius: 22, border: 'none', fontSize: 15, outline: 'none', color: NEU.text, ...neuInset }}
-          />
+        <div style={{ padding: '12px 16px calc(12px + env(safe-area-inset-bottom))' }}>
           <button
             type="button"
             onClick={toggleMic}
-            title={mode === 'idle' ? '开始语音对话' : '结束语音对话'}
-            style={{ width: 44, height: 44, border: 'none', fontSize: 18, cursor: 'pointer', flexShrink: 0, ...(mode !== 'idle' ? neuRecording : neuCircle) }}
+            style={{
+              width: '100%',
+              padding: '15px',
+              borderRadius: 14,
+              border: 'none',
+              fontSize: 16,
+              fontWeight: 600,
+              cursor: 'pointer',
+              ...(mode !== 'idle'
+                ? { background: '#e5816a', color: '#fff', boxShadow: '5px 5px 12px rgba(163, 177, 198, 0.6), -5px -5px 12px rgba(255, 255, 255, 0.85)' }
+                : neuAccentButton),
+            }}
           >
-            {mode === 'idle' ? <IconMic size={20} /> : <IconStop size={20} />}
+            {mode === 'idle' ? '开启陪伴' : '关闭陪伴'}
           </button>
-          <button
-            type="submit"
-            disabled={busy}
-            style={{ padding: '0 22px', height: 44, borderRadius: 22, border: 'none', fontSize: 15, fontWeight: 600, cursor: busy ? 'default' : 'pointer', ...(busy ? { background: NEU.accentSoft, color: NEU.accentDeep, boxShadow: neuInset.boxShadow } : neuAccentButton) }}
-          >
-            发送
-          </button>
-        </form>
+        </div>
       </div>
     </div>
   );

@@ -31,6 +31,44 @@ app.use('*', async (c, next) => {
 // 健康检查(Studio 连接探测用)
 app.get('/', (c) => c.json({ status: 'ok', service: 'emotional-companion' }));
 
+// 记忆管理:读取用户画像(workingMemory)
+app.get('/api/memory/profile', async (c) => {
+  const resourceId = c.req.query('resourceId');
+  if (!resourceId) return c.json({ error: '缺少 resourceId' }, 400);
+  try {
+    const agent = mastra.getAgent('companion');
+    const memory = await agent.getMemory();
+    const wm = await memory?.getWorkingMemory({ threadId: resourceId, resourceId });
+    return c.json({ memory: wm || '' });
+  } catch (e: any) {
+    return c.json({ error: e?.message || '读取失败' }, 500);
+  }
+});
+
+// 记忆管理:清除画像 + 长期记忆向量
+app.post('/api/memory/clear', async (c) => {
+  let resourceId: string;
+  try { const b = await c.req.json(); resourceId = b.resourceId; } catch { return c.json({ error: '请求体错误' }, 400); }
+  if (!resourceId) return c.json({ error: '缺少 resourceId' }, 400);
+  try {
+    const agent = mastra.getAgent('companion');
+    const memory = await agent.getMemory();
+    if (memory) {
+      await memory.updateWorkingMemory({ threadId: resourceId, resourceId, workingMemory: '' });
+      const vec = (memory as any).vector;
+      if (vec?.deleteVectors) {
+        const indexes = await vec.listIndexes();
+        for (const idx of indexes) {
+          try { await vec.deleteVectors({ indexName: idx, filter: { resource_id: resourceId } }); } catch {}
+        }
+      }
+    }
+    return c.json({ ok: true });
+  } catch (e: any) {
+    return c.json({ error: e?.message || '清除失败' }, 500);
+  }
+});
+
 const server = new MastraServer({ app, mastra });
 await server.init();
 

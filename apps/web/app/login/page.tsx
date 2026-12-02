@@ -117,7 +117,7 @@ export default function Login() {
           输入手机号 + 密码 123 即可进入
         </div>
       </div>
-      <div className={zhiMangXing.className} style={{ textAlign: 'center', marginTop: 'auto', marginBottom: 'auto', color: NEU.accent, fontSize: 28, lineHeight: 1.6, transform: 'rotate(-3deg)', letterSpacing: 2, textShadow: '2px 2px 3px rgba(180, 168, 156, 0.55), -2px -2px 3px rgba(255, 255, 255, 0.9)' }}>
+      <div className={zhiMangXing.className} style={{ textAlign: 'center', marginTop: 'auto', marginBottom: 'auto', color: NEU.accent, fontSize: 28, lineHeight: 1.6, transform: 'rotate(-3deg)', letterSpacing: 2, textShadow: '2px 2px 3px rgba(163, 177, 198, 0.6), -2px -2px 3px rgba(255, 255, 255, 0.85)' }}>
         所有的温柔<br />都为你而来
       </div>
     </div>

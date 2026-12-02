@@ -1,13 +1,13 @@
 :root {
-  --neu-bg: #e7e1da;
-  --neu-text: #5f5850;
-  --neu-text-sub: #a0968c;
-  --neu-accent: #e5816a;
-  --neu-accent-deep: #cd6a53;
-  --neu-accent-soft: #f5ddd5;
-  --neu-error: #d9534f;
-  --neu-light: rgba(255, 255, 255, 0.9);
-  --neu-dark: rgba(180, 168, 156, 0.55);
+  --neu-bg: #e0e5ec;
+  --neu-text: #4a5568;
+  --neu-text-sub: #8b95a5;
+  --neu-accent: #5b7cfa;
+  --neu-accent-deep: #4a63d4;
+  --neu-accent-soft: #dce4f5;
+  --neu-error: #e05a5a;
+  --neu-light: rgba(255, 255, 255, 0.85);
+  --neu-dark: rgba(163, 177, 198, 0.6);
 }
 
 html,
@@ -80,17 +80,17 @@ body {
   box-shadow: inset 4px 4px 8px rgba(0, 0, 0, 0.25), inset -4px -4px 8px var(--neu-light);
 }
 
-/* 设置面板:桌面居中卡片,移动端底部抽屉 */
-.settings-overlay {
+/* 底部抽屉(bottom sheet):记忆面板 */
+.sheet-overlay {
   position: fixed;
   inset: 0;
-  background: rgba(90, 80, 70, 0.35);
+  background: rgba(60, 70, 85, 0.35);
   display: flex;
   align-items: center;
   justify-content: center;
   z-index: 100;
 }
-.settings-panel {
+.sheet-panel {
   display: flex;
   flex-direction: column;
   width: 360px;
@@ -99,19 +99,38 @@ body {
   overflow: hidden;
   border-radius: 22px;
 }
-.settings-body {
+.panel-body {
   flex: 1;
   overflow-y: auto;
   min-height: 0;
   overscroll-behavior: contain;
 }
 @media (max-width: 640px) {
-  .settings-overlay {
+  .sheet-overlay {
     align-items: flex-end;
   }
-  .settings-panel {
+  .sheet-panel {
     width: 100%;
     max-width: 100%;
     border-radius: 22px 22px 0 0;
   }
+}
+
+/* 右侧抽屉:设置面板 */
+.drawer-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(60, 70, 85, 0.35);
+  z-index: 100;
+}
+.drawer-panel {
+  position: fixed;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  width: 80%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 22px 0 0 22px;
 }
