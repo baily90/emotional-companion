@@ -2,34 +2,12 @@ import { NextResponse } from 'next/server';
 import { MastraClient } from '@mastra/client-js';
 import { synthesize } from '@/lib/tts';
 import { getPhoneFromRequest } from '@/lib/auth';
+import { createSplitter } from '@/lib/sentence';
+import { parseSSE } from '@/lib/sse';
 
 const client = new MastraClient({
   baseUrl: process.env.MASTRA_API_URL || 'http://localhost:4112',
 });
-
-const SENTENCE_ENDERS = '。！？!?；;\n';
-const MIN_SENTENCE_LEN = 4; // 少于 4 字的短句不单独合成,避免「嗯」「好」碎片
-
-// 从累积文本里切出已完整结束的句子,返回 { done, rest }
-function extractSentences(buffer: string): { done: string[]; rest: string } {
-  let lastEnd = -1;
-  for (let i = 0; i < buffer.length; i++) {
-    if (SENTENCE_ENDERS.includes(buffer[i])) lastEnd = i;
-  }
-  if (lastEnd < 0) return { done: [], rest: buffer };
-
-  const complete = buffer.slice(0, lastEnd + 1);
-  let rest = buffer.slice(lastEnd + 1);
-
-  const done: string[] = [];
-  const parts = complete.split(/(?<=[。！？!?；;\n])/).filter(Boolean);
-  for (const p of parts) {
-    const t = p.trim();
-    if (t.length >= MIN_SENTENCE_LEN) done.push(t);
-    else rest = t + rest; // 太短的片段留到下一轮凑够再切
-  }
-  return { done, rest };
-}
 
 // 三种语气(带反差)
 const TONES: Record<string, string> = {
@@ -45,7 +23,33 @@ function buildPersona(nickname: string, tone: string): string {
   return `你的名字叫「${name}」。${desc}`;
 }
 
+// 限制同时进行的 TTS 请求数(MiniMax 有账号级 QPS 限制)
+class Semaphore {
+  private queue: (() => void)[] = [];
+  constructor(private available: number) {}
+
+  async acquire() {
+    if (this.available > 0) {
+      this.available--;
+      return;
+    }
+    await new Promise<void>((resolve) => this.queue.push(resolve));
+  }
+
+  release() {
+    const next = this.queue.shift();
+    if (next) next();
+    else this.available++;
+  }
+}
+
 // 语音接口(流式 SSE):输入文字(前端流式 ASR 已识别好)→ agent 流式 → 按句 MiniMax TTS → 逐句推音频
+//
+// 关键点:
+// - LLM 的 text-delta 立即转发,不被 TTS 阻塞;
+// - TTS 并发合成(默认 3),结果按 seq 顺序发送,保证前端播放顺序;
+// - tts=false 时完全跳过合成(关闭语音播报不花 TTS 钱);
+// - isNewThread=true 时才更新会话标题,避免每轮一次多余 RPC。
 export async function POST(req: Request) {
   // 认证:从 token 解析手机号作为 resource
   const phone = getPhoneFromRequest(req);
@@ -53,7 +57,13 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: '未登录' }, { status: 401 });
   }
 
-  let text: string, thread: string, nickname: string, tone: string, voiceId: string;
+  let text: string;
+  let thread: string;
+  let nickname: string;
+  let tone: string;
+  let voiceId: string;
+  let tts: boolean;
+  let isNewThread: boolean;
   try {
     const body = await req.json();
     text = body.text ?? '';
@@ -61,6 +71,8 @@ export async function POST(req: Request) {
     nickname = body.nickname ?? '';
     tone = body.tone ?? 'gentle';
     voiceId = body.voiceId ?? 'female-shaonv';
+    tts = body.tts !== false; // 默认 true,兼容旧客户端
+    isNewThread = body.isNewThread === true;
   } catch {
     return NextResponse.json({ error: '请求体格式错误' }, { status: 400 });
   }
@@ -73,11 +85,63 @@ export async function POST(req: Request) {
       const send = (obj: Record<string, unknown>) => {
         try {
           controller.enqueue(encoder.encode(`data: ${JSON.stringify(obj)}\n\n`));
-        } catch {}
+        } catch {
+          // client closed
+        }
+      };
+
+      let stopped = false;
+      const onAbort = () => {
+        stopped = true;
+      };
+      req.signal.addEventListener('abort', onAbort);
+
+      const splitter = createSplitter();
+      const sem = new Semaphore(3);
+      const ready = new Map<number, string>(); // seq -> base64 音频
+      const texts = new Map<number, string>(); // seq -> 原文
+      const jobs: Promise<void>[] = [];
+      let seq = 0;
+      let nextToSend = 0;
+
+      const flushInOrder = () => {
+        while (!stopped && ready.has(nextToSend)) {
+          const audio = ready.get(nextToSend)!;
+          const sentence = texts.get(nextToSend)!;
+          ready.delete(nextToSend);
+          texts.delete(nextToSend);
+          send({ type: 'sentence', seq: nextToSend, text: sentence, audio });
+          nextToSend++;
+        }
+      };
+
+      const synth = async (n: number, sentence: string) => {
+        if (!tts || stopped) return;
+        await sem.acquire();
+        try {
+          if (stopped) return;
+          let audio = '';
+          try {
+            audio = (await synthesize(sentence, voiceId)).toString('base64');
+          } catch (e) {
+            // 单句失败降级为纯文字,不中断整段回复
+            console.error('[tts] synthesize failed:', e);
+          }
+          if (stopped) return;
+          ready.set(n, audio);
+          flushInOrder();
+        } finally {
+          sem.release();
+        }
+      };
+
+      const enqueueSentence = (sentence: string) => {
+        const n = seq++;
+        texts.set(n, sentence);
+        jobs.push(synth(n, sentence));
       };
 
       try {
-        // 1. 拿到识别文字(前端流式 ASR 已识别好)
         if (!text) {
           send({ type: 'error', error: '缺少文字' });
           controller.close();
@@ -85,83 +149,60 @@ export async function POST(req: Request) {
         }
         send({ type: 'recognized', text });
 
-        // 2. agent 流式 + 按句分段 TTS(动态人设:昵称 + 语气)
+        // agent 流式 + 按句分段 TTS(动态人设:昵称 + 语气)
         const agent = client.getAgent('companion');
         const persona = buildPersona(nickname, tone);
-        const agentStream = await agent.stream([
-          { role: 'system', content: persona },
-          { role: 'user', content: text },
-        ], {
-          memory: { resource, thread },
-        });
+        const agentStream = await agent.stream(
+          [
+            { role: 'system', content: persona },
+            { role: 'user', content: text },
+          ],
+          { memory: { resource, thread } },
+        );
+        if (!agentStream.body) throw new Error('agent 未返回流');
 
-        // 自己解析 SSE 流(而非 processDataStream),以便客户端断开时能 cancel 上游、停止 LLM 生成
-        const reader = agentStream.body!.getReader();
-        const decoder = new TextDecoder();
-        let buffer = '';
-        let buf = '';
-        let stopped = false;
+        // 自己解析 SSE,以便客户端断开时能 cancel 上游、停止 LLM 生成
+        for await (const chunk of parseSSE(agentStream.body, req.signal)) {
+          if (stopped) break;
+          if (chunk.type !== 'text-delta') continue; // 其他事件忽略
+          const delta = chunk.payload?.text ?? '';
+          if (!delta) continue;
 
-        const onAbort = () => {
-          stopped = true;
-          try { reader.cancel(); } catch {}
-        };
-        req.signal.addEventListener('abort', onAbort);
+          // 文字立即转发,不等 TTS
+          send({ type: 'textDelta', text: delta });
 
-        try {
-          while (true) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            buf += decoder.decode(value, { stream: true });
-            const events = buf.split('\n\n');
-            buf = events.pop() ?? '';
-            for (const ev of events) {
-              const line = ev.trim();
-              if (!line.startsWith('data:')) continue;
-              let chunk: any;
-              try { chunk = JSON.parse(line.slice(5).trim()); } catch { continue; }
-              if (chunk.type === 'text-delta') {
-                const delta = chunk.payload?.text ?? '';
-                buffer += delta;
-                send({ type: 'textDelta', text: delta });
-                const { done: sentences, rest } = extractSentences(buffer);
-                buffer = rest;
-                for (const s of sentences) {
-                  const audioBuf = await synthesize(s, voiceId);
-                  send({ type: 'sentence', text: s, audio: audioBuf.toString('base64') });
-                }
-              }
-              // 其他 chunk(start / step-start / reasoning-* / finish 等)忽略
-            }
+          if (tts) {
+            for (const sentence of splitter.push(delta)) enqueueSentence(sentence);
           }
-        } finally {
-          req.signal.removeEventListener('abort', onAbort);
         }
 
-        // 新会话自动设置标题(第一条消息前 15 字)
-        if (!stopped) {
+        if (tts && !stopped) {
+          for (const sentence of splitter.flush()) enqueueSentence(sentence);
+        }
+
+        // 等所有在飞 / 排队的 TTS 完成
+        await Promise.all(jobs);
+
+        // 新会话首次消息才设置标题(去掉每轮的 get() 探测)
+        if (!stopped && isNewThread) {
           try {
             const memThread = client.getMemoryThread({ threadId: thread, agentId: 'companion' });
-            const info: any = await memThread.get();
-            if (!info?.title) {
-              await memThread.update({ title: text.slice(0, 15), agentId: 'companion' } as any);
-            }
-          } catch {}
+            await memThread.update({ title: text.slice(0, 15), agentId: 'companion' } as any);
+          } catch {
+            // 标题失败不影响对话
+          }
         }
 
-        // 3. flush 剩余文本(客户端已断开则跳过)
-        if (!stopped) {
-          const remaining = buffer.trim();
-          if (remaining) {
-            const audioBuf = await synthesize(remaining, voiceId);
-            send({ type: 'sentence', text: remaining, audio: audioBuf.toString('base64') });
-          }
-          send({ type: 'done' });
-        }
+        if (!stopped) send({ type: 'done' });
       } catch (e: any) {
-        send({ type: 'error', error: e?.message || '语音处理失败' });
+        if (!stopped) send({ type: 'error', error: e?.message || '语音处理失败' });
       } finally {
-        try { controller.close(); } catch {}
+        req.signal.removeEventListener('abort', onAbort);
+        try {
+          controller.close();
+        } catch {
+          // already closed
+        }
       }
     },
   });

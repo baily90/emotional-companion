@@ -1,0 +1,29 @@
+# 每周检查依赖更新;Mastra 全家桶分组升级,避免版本错配
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /apps/agent
+    schedule:
+      interval: weekly
+    groups:
+      mastra:
+        patterns:
+          - '@mastra/*'
+          - 'mastra'
+    open-pull-requests-limit: 5
+
+  - package-ecosystem: npm
+    directory: /apps/web
+    schedule:
+      interval: weekly
+    groups:
+      mastra:
+        patterns:
+          - '@mastra/*'
+          - 'mastra'
+    open-pull-requests-limit: 5
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly

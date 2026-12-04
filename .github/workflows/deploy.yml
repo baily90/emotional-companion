@@ -19,6 +19,21 @@ jobs:
       - name: 检出代码
         uses: actions/checkout@v4
 
+      # 构建镜像前先做类型检查和单测,失败则不部署
+      - name: 设置 Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: |
+            apps/agent/package-lock.json
+            apps/web/package-lock.json
+
+      - name: 类型检查与单元测试
+        run: |
+          cd apps/agent && npm ci && npm run typecheck
+          cd ../web && npm ci && npm run typecheck && npm test
+
       - name: 登录 ACR
         uses: docker/login-action@v3
         with:

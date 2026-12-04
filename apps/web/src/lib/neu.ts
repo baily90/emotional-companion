@@ -8,6 +8,8 @@ export const NEU = {
   accent: 'var(--neu-accent)',      // 暖色点缀(珊瑚)
   accentDeep: 'var(--neu-accent-deep)', // 深一点的珊瑚(按压/选中)
   accentSoft: 'var(--neu-accent-soft)', // 浅珊瑚(高亮/用户气泡底)
+  coral: 'var(--neu-coral)',        // 珊瑚橙(关闭陪伴)
+  coralDeep: 'var(--neu-coral-deep)', // 深珊瑚橙
   error: 'var(--neu-error)',        // 错误/录音红
 } as const;
 
@@ -25,6 +27,8 @@ export const neuCircle = { background: NEU.bg, boxShadow: `6px 6px 12px ${NEU.da
 export const neuCircleSm = { background: NEU.bg, boxShadow: `3px 3px 7px ${NEU.dark}, -3px -3px 7px ${NEU.light}`, borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center' };
 // 主按钮(珊瑚凸起)
 export const neuAccentButton = { background: NEU.accent, color: '#fff', boxShadow: `5px 5px 12px ${NEU.dark}, -5px -5px 12px ${NEU.light}` };
+// 珊瑚橙按钮(关闭陪伴)
+export const neuCoralButton = { background: NEU.coral, color: '#fff', boxShadow: `5px 5px 12px ${NEU.dark}, -5px -5px 12px ${NEU.light}` };
 // 用户气泡(珊瑚凸起)
 export const neuAccentBubble = { background: NEU.accent, color: '#fff', boxShadow: `4px 4px 10px ${NEU.dark}, -4px -4px 10px ${NEU.light}` };
 // 录音中(红色凹陷)

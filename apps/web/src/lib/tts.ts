@@ -15,7 +15,8 @@ export async function synthesize(text: string, voiceId: string = 'female-shaonv'
       text,
       stream: false,
       voice_setting: { voice_id: voiceId, speed: 1.0, vol: 1.0, pitch: 0 },
-      audio_setting: { sample_rate: 32000, format: 'mp3' },
+      // 语音场景 24kHz 足够,体积/合成耗时都比 32kHz 低
+      audio_setting: { sample_rate: 24000, format: 'mp3' },
     }),
   });
 

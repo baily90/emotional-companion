@@ -15,5 +15,7 @@ WORKDIR /app
 ENV NODE_ENV=production
 COPY --from=build /app/.next/standalone ./
 COPY --from=build /app/.next/static ./.next/static
+# AudioWorklet 等静态资源:standalone 不会自动带上 public/
+COPY --from=build /app/public ./public
 EXPOSE 3000
 CMD ["node", "server.js"]
