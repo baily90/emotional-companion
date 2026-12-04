@@ -12,6 +12,7 @@ import {
 import { authHeaders } from '@/lib/storage';
 import { parseSSE } from '@/lib/sse';
 import { getVoiceTone } from '@/lib/voices';
+import { shouldStopIdle } from '@/lib/idle';
 import type { Mode, Msg, Settings } from '@/lib/chat-types';
 
 // ===== VAD 参数(可按实测微调)=====
@@ -22,7 +23,6 @@ const MAX_RECORD_MS = 55000; // 最长录音保护(讯飞 iat 单次上限 60s,�
 // 连续多少帧有声音才判定"在说话",过滤键盘/物品瞬态声(约 360ms)
 const ONSET_FRAMES_40MS = 9; // AudioWorklet:40ms/帧
 const ONSET_FRAMES_128MS = 3; // ScriptProcessor 兜底:128ms/帧
-const IDLE_STOP_MS = 30 * 1000; // 语音模式无有效输入自动关闭
 
 type Options = {
   voiceOn: boolean;
@@ -545,12 +545,18 @@ export function useVoiceSession({ voiceOn, getThreadId, getSettings }: Options) 
   // 保持 fnRef 指向最新闭包,供 worklet / WebSocket 长生命周期回调使用
   fnRef.current = { handleFrame, pushPcmToAsr, sendVoice, appendAssistant, stopListening };
 
-  // 语音模式 30 秒无有效输入自动关闭(有效输入=识别出文字,杂乱声音不计入)
+  // 语音模式 30 秒无有效输入自动关闭:
+  // 只在 listening(等用户说话)时计时;thinking/playing/speaking 期间不计时,
+  // 避免 TTS 播到一半或用户正在说话时被误关。
   useEffect(() => {
     const timer = setInterval(() => {
-      if (streamRef.current && Date.now() - lastValidInputRef.current > IDLE_STOP_MS) {
-        fnRef.current.stopListening();
-      }
+      const shouldStop = shouldStopIdle({
+        mode: vadRef.current.mode,
+        micOn: !!streamRef.current,
+        lastValidInput: lastValidInputRef.current,
+        now: Date.now(),
+      });
+      if (shouldStop) fnRef.current.stopListening();
     }, 5000);
     return () => {
       clearInterval(timer);
