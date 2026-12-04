@@ -21,7 +21,7 @@ jobs:
 
       # 构建镜像前先做类型检查和单测,失败则不部署
       - name: 设置 Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: '22'
           cache: 'npm'
