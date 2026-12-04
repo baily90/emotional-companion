@@ -22,7 +22,7 @@
     "@mastra/memory": "1.41.3",
     "@mastra/observability": "1.24.3",
     "@mastra/pg": "1.38.0",
-    "dotenv": "^16.4.0",
+    "dotenv": "^18.0.10",
     "hono": "^4.13.23",
     "mastra": "1.40.2",
     "ws": "^8.23.0",
