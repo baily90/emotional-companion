@@ -3,7 +3,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { NEU } from '@/lib/neu';
-import { authHeaders, loadJSON, saveJSON } from '@/lib/storage';
+import { loadJSON, saveJSON } from '@/lib/storage';
+import { apiFetch } from '@/lib/api';
 import { DEFAULT_SETTINGS, WELCOME_MESSAGE, type Msg, type Settings } from '@/lib/chat-types';
 import { useAuthGuard } from '@/hooks/useAuthGuard';
 import { useSessions } from '@/hooks/useSessions';
@@ -56,9 +57,7 @@ export default function Home() {
     if (!threadId) return;
 
     let cancelled = false;
-    fetch('/api/history?thread=' + encodeURIComponent(threadId), {
-      headers: { ...authHeaders() },
-    })
+    apiFetch('/api/history?thread=' + encodeURIComponent(threadId))
       .then((r) => r.json())
       .then((data) => {
         if (cancelled) return;
@@ -115,7 +114,7 @@ export default function Home() {
     setMemoryLoading(true);
     setProfile(null);
     try {
-      const res = await fetch('/api/memory/profile', { headers: { ...authHeaders() } });
+      const res = await apiFetch('/api/memory/profile');
       const data = await res.json();
       setProfile(data.memory ?? '');
     } catch {
@@ -130,7 +129,7 @@ export default function Home() {
     if (!window.confirm('确定要让小暖忘记关于你的一切吗?此操作不可恢复')) return;
     setMemoryLoading(true);
     try {
-      await fetch('/api/memory/clear', { method: 'POST', headers: { ...authHeaders() } });
+      await apiFetch('/api/memory/clear', { method: 'POST' });
       setProfile('');
     } catch {
       // 清除失败静默,保留原画像

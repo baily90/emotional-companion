@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from 'next';
 import './globals.css';
+import { Toaster } from '@/components/Toaster';
 
 export const metadata: Metadata = {
   title: '小暖 · 情感陪伴',
@@ -20,6 +21,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body>
         <script dangerouslySetInnerHTML={{ __html: "document.addEventListener('gesturestart', function(e){ e.preventDefault(); });" }} />
         {children}
+        <Toaster />
       </body>
     </html>
   );

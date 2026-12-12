@@ -164,6 +164,17 @@ export async function POST(req: Request) {
         // 自己解析 SSE,以便客户端断开时能 cancel 上游、停止 LLM 生成
         for await (const chunk of parseSSE(agentStream.body, req.signal)) {
           if (stopped) break;
+
+          // Mastra 会把上游模型错误(鉴权失败 / 限流 / 超时)作为 error 事件推出。
+          // 之前这类事件被直接忽略,前端只能收到一个空的 done,看起来就是"没有回复"。
+          if (chunk.type === 'error') {
+            const raw = chunk.payload?.error;
+            const message = typeof raw === 'string' ? raw : raw?.message || '模型调用失败';
+            console.error('[agent] stream error:', message);
+            send({ type: 'error', error: message });
+            return;
+          }
+
           if (chunk.type !== 'text-delta') continue; // 其他事件忽略
           const delta = chunk.payload?.text ?? '';
           if (!delta) continue;

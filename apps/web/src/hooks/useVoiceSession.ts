@@ -9,7 +9,7 @@ import {
   rmsOf,
   uint8ToBase64,
 } from '@/lib/audio';
-import { authHeaders } from '@/lib/storage';
+import { apiFetch } from '@/lib/api';
 import { parseSSE } from '@/lib/sse';
 import { getVoiceTone } from '@/lib/voices';
 import { shouldStopIdle } from '@/lib/idle';
@@ -209,9 +209,9 @@ export function useVoiceSession({ voiceOn, getThreadId, getSettings }: Options) 
     setVadMode('thinking');
 
     try {
-      const res = await fetch('/api/voice', {
+      const res = await apiFetch('/api/voice', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           text,
           thread: getThreadIdRef.current(),
@@ -223,6 +223,13 @@ export function useVoiceSession({ voiceOn, getThreadId, getSettings }: Options) 
         }),
         signal: ac.signal,
       });
+      if (res.status === 401) {
+        // 登录失效:apiFetch 已统一 toast + 跳转登录页,这里只收敛语音状态,
+        // 不再往消息列表里塞一条"(出错了)"的误导性提示。
+        setStreamingReply('');
+        stopListening();
+        return;
+      }
       if (!res.ok || !res.body) throw new Error('语音请求失败');
 
       for await (const data of parseSSE(res.body, ac.signal)) {

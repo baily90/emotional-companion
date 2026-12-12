@@ -1,7 +1,8 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { authHeaders, formatTime, genId, newTitle } from '@/lib/storage';
+import { formatTime, genId, newTitle } from '@/lib/storage';
+import { apiFetch } from '@/lib/api';
 import type { Session } from '@/lib/chat-types';
 
 // 会话列表:初始化从后端按用户加载,新建/切换/删除在本地同步 + 后端尽力清理
@@ -19,7 +20,7 @@ export function useSessions(onBeforeSwitch?: () => void) {
   useEffect(() => {
     let cancelled = false;
 
-    fetch('/api/conversations', { headers: { ...authHeaders() } })
+    apiFetch('/api/conversations')
       .then((r) => r.json())
       .then((data) => {
         if (cancelled) return;
@@ -73,9 +74,9 @@ export function useSessions(onBeforeSwitch?: () => void) {
       setSessions(next);
       if (id === currentRef.current) setCurrentThreadId(next[0].id);
 
-      fetch('/api/threads', {
+      apiFetch('/api/threads', {
         method: 'DELETE',
-        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ threadId: id }),
       }).catch(() => {});
     },

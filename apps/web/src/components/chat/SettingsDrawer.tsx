@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { Settings } from '@/lib/chat-types';
 import { NEU, neuAccentButton, neuCircleSm, neuInset, neuInsetSm } from '@/lib/neu';
 import { VOICE_GROUPS, TONE_OPTIONS } from '@/lib/voices';
-import { authHeaders } from '@/lib/storage';
+import { apiFetch } from '@/lib/api';
 import { IconClose, IconPlay, IconStop } from '@/components/icons';
 
 type Props = {
@@ -40,9 +40,9 @@ export function SettingsDrawer({ open, settings, onChange, onClose, onOpenMemory
     setPreviewingId(voiceId);
     setPreviewLoading(true);
     try {
-      const res = await fetch('/api/voice/preview', {
+      const res = await apiFetch('/api/voice/preview', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ voiceId }),
       });
       const data = await res.json();
