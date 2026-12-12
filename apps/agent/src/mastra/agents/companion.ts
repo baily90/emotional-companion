@@ -9,7 +9,8 @@ export const companionAgent = new Agent({
   id: 'companion',
   name: 'Companion',
   model: {
-    id: 'deepseek-flash',
+    providerId: 'deepseek',
+    modelId: 'deepseek-flash',
     url: process.env.DEEPSEEK_BASE_URL || 'https://api.deepseek.com',
     apiKey: process.env.DEEPSEEK_API_KEY,
   },
