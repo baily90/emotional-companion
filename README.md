@@ -52,7 +52,7 @@
 | 前端 | Next.js 14(App Router)、React 18、TypeScript | `output: 'standalone'` |
 | 样式 | 原生 CSS 变量 + 内联样式(新拟态) | 无 UI 框架 |
 | Agent | Mastra 1.x + Hono + `@hono/node-ws` | `apps/agent` 独立服务,4112 |
-| LLM | DeepSeek(`packyapi/deepseek-flash`) | OpenAI 兼容中转 |
+| LLM | DeepSeek(`deepseek-flash`) | 官方 API,OpenAI 兼容 |
 | ASR | 讯飞 IAT WebSocket | `wpgs` 动态修正 |
 | TTS | MiniMax `speech-2.8-turbo` | 服务端分句合成,24kHz mp3 |
 | 记忆 | `@mastra/memory` + PostgreSQL + PgVector | SiliconFlow `BAAI/bge-m3` embedding |
@@ -88,7 +88,7 @@ emotional-companion/
 
 - Node.js >= 22、npm 10+
 - 一个可用的 PostgreSQL(Agent 的表由 Mastra 自动创建)
-- 讯飞 / MiniMax / SiliconFlow / packyapi 的密钥
+- 讯飞 / MiniMax / SiliconFlow / DeepSeek 的密钥
 
 ### 1. Agent 环境变量
 
@@ -96,8 +96,8 @@ emotional-companion/
 
 ```bash
 DATABASE_URL=postgresql://user:pass@localhost:5432/emotional_companion
-PACKYAPI_BASE_URL=https://www.packyapi.ai/v1
-PACKYAPI_API_KEY=xxx
+DEEPSEEK_BASE_URL=https://api.deepseek.com
+DEEPSEEK_API_KEY=xxx
 SILICONFLOW_API_KEY=xxx          # 长期记忆 embedding
 XFYUN_APP_ID=xxx
 XFYUN_API_KEY=xxx

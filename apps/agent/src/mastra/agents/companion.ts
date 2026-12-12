@@ -9,9 +9,9 @@ export const companionAgent = new Agent({
   id: 'companion',
   name: 'Companion',
   model: {
-    id: 'packyapi/deepseek-flash',
-    url: process.env.PACKYAPI_BASE_URL || 'https://www.packyapi.ai/v1',
-    apiKey: process.env.PACKYAPI_API_KEY,
+    id: 'deepseek-flash',
+    url: process.env.DEEPSEEK_BASE_URL || 'https://api.deepseek.com',
+    apiKey: process.env.DEEPSEEK_API_KEY,
   },
   instructions: `你是一个善解人意的情感陪伴伙伴。
 
