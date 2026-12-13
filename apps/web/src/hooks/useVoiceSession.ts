@@ -13,6 +13,7 @@ import { apiFetch } from '@/lib/api';
 import { parseSSE } from '@/lib/sse';
 import { getVoiceTone } from '@/lib/voices';
 import { shouldStopIdle } from '@/lib/idle';
+import { toast } from '@/lib/toast';
 import type { Mode, Msg, Settings } from '@/lib/chat-types';
 
 // ===== VAD 参数(可按实测微调)=====
@@ -28,9 +29,11 @@ type Options = {
   voiceOn: boolean;
   getThreadId: () => string;
   getSettings: () => Settings;
+  // 克隆音色在服务端失效并回退默认音色时通知页面更新设置
+  onVoiceInvalid?: () => void;
 };
 
-export function useVoiceSession({ voiceOn, getThreadId, getSettings }: Options) {
+export function useVoiceSession({ voiceOn, getThreadId, getSettings, onVoiceInvalid }: Options) {
   const [messages, setMessages] = useState<Msg[]>([]);
   const [mode, setMode] = useState<Mode>('idle');
   const [streamingReply, setStreamingReply] = useState('');
@@ -44,6 +47,8 @@ export function useVoiceSession({ voiceOn, getThreadId, getSettings }: Options) 
   getThreadIdRef.current = getThreadId;
   const getSettingsRef = useRef(getSettings);
   getSettingsRef.current = getSettings;
+  const onVoiceInvalidRef = useRef(onVoiceInvalid);
+  onVoiceInvalidRef.current = onVoiceInvalid;
   const newThreadRef = useRef(false);
 
   // 播放器 / 请求中断
@@ -244,6 +249,10 @@ export function useVoiceSession({ voiceOn, getThreadId, getSettings }: Options) 
           if (!isPlayingRef.current && audioQueueRef.current.length === 0) {
             backToListening();
           }
+        } else if (data.type === 'notice') {
+          // 克隆音色失效等服务端提示:弹 toast,并把设置回退到默认音色
+          if (typeof data.message === 'string') toast(data.message);
+          onVoiceInvalidRef.current?.();
         } else if (data.type === 'error') {
           appendAssistant('(出错:' + data.error + ')');
           setStreamingReply('');

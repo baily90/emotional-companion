@@ -151,3 +151,10 @@ body {
   overflow: hidden;
   border-radius: 22px 0 0 22px;
 }
+
+/* 克隆音色生成中的旋转指示 */
+@keyframes clone-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}

@@ -123,6 +123,14 @@ MASTRA_API_URL=http://localhost:4112
 JWT_SECRET=dev-secret-change-me
 MINIMAX_GROUP_ID=xxx
 MINIMAX_API_KEY=xxx
+# 克隆音色元数据(跨设备同步)。不配则退化为本地 .data/cloned-voices.json
+# DATABASE_URL=postgresql://user:pass@localhost:5432/emotional_companion
+# 可选
+# MINIMAX_API_BASE=https://api.minimax.cn
+# MINIMAX_TTS_MODEL=speech-2.8-turbo
+# MINIMAX_CLONE_MODEL=speech-2.8-turbo
+# MAX_CLONED_VOICES_PER_USER=3
+# MAX_CLONED_VOICES_TOTAL=3   # MiniMax 账号级槽位上限
 # 可选:默认 ws://localhost:4112/api/ws/asr
 # NEXT_PUBLIC_AGENT_WS_URL=ws://localhost:4112/api/ws/asr
 ```
@@ -188,10 +196,24 @@ cd apps/agent && npm run typecheck
 | `recognized` | 回显识别文本 |
 | `textDelta` | LLM 文本增量(立即转发) |
 | `sentence` | `{ seq, text, audio }`,一句完整 TTS 音频(base64 mp3) |
+| `notice` | `{ message }`,非致命提示(如克隆音色失效已回退默认) |
 | `done` | 本轮结束 |
 | `error` | 处理失败 |
 
 `tts: false` 时服务端跳过 TTS,只发文本事件;`isNewThread: true` 时用首条消息设置会话标题。
+`voiceId` 可以是系统音色,也可以是当前用户创建的克隆音色;克隆音色不属于该用户时自动回退默认音色。
+
+### `GET/POST/DELETE /api/voice/clone`(web)
+
+克隆音色管理(按登录手机号隔离):
+
+- `GET` → `{ voices: [{ id, name, createdAt, activatedAt }], used, limit }`
+- `POST`(multipart):`audio`(wav/mp3/m4a,10s~5min,≤20MB)、`name`、`consent=1` → `{ voice, demoAudio }`
+- `DELETE ?voiceId=xxx` → `{ ok: true }`
+
+`POST` 内部转发 MiniMax `/v1/files/upload` + `/v1/voice_clone`;克隆本身不扣费,
+首次用该音色做真实 T2A(试听或聊天)时才触发音色费用。MiniMax 侧音色若 7 天未被使用会被删除,
+服务端在 TTS 失败时会回退默认音色并清理本地记录。
 
 ## 部署
 

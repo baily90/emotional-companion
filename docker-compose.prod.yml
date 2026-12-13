@@ -27,6 +27,10 @@ services:
     depends_on:
       agent:
         condition: service_healthy
+    networks:
+      - default
+      # 克隆音色元数据要写 mall 的 postgres(mall-db-1),必须接入 mall_net
+      - mall_net
 
 networks:
   mall_net:

@@ -35,6 +35,21 @@ export const VOICE_GROUPS: VoiceGroup[] = [
 export const PREVIEW_TEXT = '你好呀，我是小暖，很高兴认识你。';
 export const DEFAULT_VOICE_ID = 'female-shaonv';
 
+// 系统音色 id 集合(克隆音色不在其中)
+export const SYSTEM_VOICE_IDS = new Set(VOICE_GROUPS.flatMap((g) => g.voices.map((v) => v.id)));
+export function isSystemVoiceId(id: string): boolean {
+  return SYSTEM_VOICE_IDS.has(id);
+}
+
+// 音色复刻:朗读文本(约 25~35 秒,覆盖常见音素)
+export const CLONE_SCRIPTS = [
+  '你好呀，我是小暖，很高兴认识你。今天天气真不错，阳光透过窗户洒在桌子上，暖洋洋的。我想和你聊聊天，听听你今天遇到了什么有趣的事情，或者有什么小小的烦恼。开心的时候我们一起笑，难过的时候我也会一直陪着你。慢慢说，不着急，我在这里。',
+  '嗨，你好，我是小暖。现在正是傍晚，窗外的天空慢慢暗了下来，楼下的路灯一盏一盏亮起。这样的时刻最适合聊聊天了。你今天过得怎么样呢？有没有什么想和我分享的？不管是开心的事，还是有点难过的事，都可以慢慢说给我听。',
+];
+
+// 复刻接口生成试听音频用的文本(不计入音色费用,只按字符计 TTS 费用)
+export const CLONE_DEMO_TEXT = '你好呀，我是小暖，很高兴认识你。今天过得怎么样？';
+
 // 根据音色取默认语气
 export function getVoiceTone(voiceId: string): Tone {
   for (const g of VOICE_GROUPS) for (const v of g.voices) if (v.id === voiceId) return v.tone;

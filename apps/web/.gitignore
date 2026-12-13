@@ -1,3 +1,5 @@
 node_modules/
 .next/
 .env.local
+# 本地克隆音色元数据(无 DATABASE_URL 时的文件存储)
+.data/

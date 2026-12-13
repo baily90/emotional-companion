@@ -4,6 +4,8 @@ import { synthesize } from '@/lib/tts';
 import { getPhoneFromRequest } from '@/lib/auth';
 import { createSplitter } from '@/lib/sentence';
 import { parseSSE } from '@/lib/sse';
+import { DEFAULT_VOICE_ID, isSystemVoiceId } from '@/lib/voices';
+import { ownsVoice, removeVoice } from '@/lib/voice-store';
 
 const client = new MastraClient({
   baseUrl: process.env.MASTRA_API_URL || 'http://localhost:4112',
@@ -70,13 +72,21 @@ export async function POST(req: Request) {
     thread = body.thread || 'local-thread';
     nickname = body.nickname ?? '';
     tone = body.tone ?? 'gentle';
-    voiceId = body.voiceId ?? 'female-shaonv';
+    voiceId = String(body.voiceId ?? DEFAULT_VOICE_ID);
     tts = body.tts !== false; // 默认 true,兼容旧客户端
     isNewThread = body.isNewThread === true;
   } catch {
     return NextResponse.json({ error: '请求体格式错误' }, { status: 400 });
   }
   const resource = phone; // 用户隔离:resource = 手机号
+
+  // 克隆音色必须是当前用户创建的;非法/已删除时回退默认音色
+  if (!isSystemVoiceId(voiceId)) {
+    const owned = await ownsVoice(phone, voiceId).catch(() => false);
+    if (!owned) voiceId = DEFAULT_VOICE_ID;
+  }
+  const requestedVoiceId = voiceId;
+  let ttsVoiceId = voiceId;
 
   const encoder = new TextEncoder();
   const stream = new ReadableStream({
@@ -103,6 +113,7 @@ export async function POST(req: Request) {
       const jobs: Promise<void>[] = [];
       let seq = 0;
       let nextToSend = 0;
+      let fellBackToDefault = false;
 
       const flushInOrder = () => {
         while (!stopped && ready.has(nextToSend)) {
@@ -122,10 +133,24 @@ export async function POST(req: Request) {
           if (stopped) return;
           let audio = '';
           try {
-            audio = (await synthesize(sentence, voiceId)).toString('base64');
+            audio = (await synthesize(sentence, ttsVoiceId)).toString('base64');
           } catch (e) {
-            // 单句失败降级为纯文字,不中断整段回复
-            console.error('[tts] synthesize failed:', e);
+            // 克隆音色可能已过期/被删除:回退默认音色并清理失效记录,
+            // 避免整段回复都退化成纯文字。系统音色失败仍按单句降级处理。
+            if (!fellBackToDefault && !isSystemVoiceId(requestedVoiceId)) {
+              fellBackToDefault = true;
+              ttsVoiceId = DEFAULT_VOICE_ID;
+              await removeVoice(phone, requestedVoiceId).catch(() => {});
+              send({ type: 'notice', message: '音色已失效，已切换为默认音色' });
+              try {
+                audio = (await synthesize(sentence, DEFAULT_VOICE_ID)).toString('base64');
+              } catch (e2) {
+                console.error('[tts] fallback synthesize failed:', e2);
+              }
+            } else {
+              // 单句失败降级为纯文字,不中断整段回复
+              console.error('[tts] synthesize failed:', e);
+            }
           }
           if (stopped) return;
           ready.set(n, audio);

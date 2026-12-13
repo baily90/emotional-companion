@@ -6,6 +6,7 @@ import { NEU } from '@/lib/neu';
 import { loadJSON, saveJSON } from '@/lib/storage';
 import { apiFetch } from '@/lib/api';
 import { DEFAULT_SETTINGS, WELCOME_MESSAGE, type Msg, type Settings } from '@/lib/chat-types';
+import { DEFAULT_VOICE_ID } from '@/lib/voices';
 import { useAuthGuard } from '@/hooks/useAuthGuard';
 import { useSessions } from '@/hooks/useSessions';
 import { useVoiceSession } from '@/hooks/useVoiceSession';
@@ -37,6 +38,8 @@ export default function Home() {
     voiceOn,
     getThreadId: () => sessions.currentThreadIdRef.current,
     getSettings: () => settings,
+    onVoiceInvalid: () =>
+      setSettings((s) => (s.voiceId === DEFAULT_VOICE_ID ? s : { ...s, voiceId: DEFAULT_VOICE_ID })),
   });
   voiceRef.current = voice;
 
@@ -159,6 +162,7 @@ export default function Home() {
           setSettingsOpen(false);
           void openMemory();
         }}
+        onBeforeRecord={() => voiceRef.current?.stopListening()}
       />
 
       <MemorySheet
@@ -175,7 +179,11 @@ export default function Home() {
           nickname={settings.nickname}
           voiceOn={voiceOn}
           onMenu={() => setSidebarOpen(true)}
-          onSettings={() => setSettingsOpen(true)}
+          onSettings={() => {
+            // 打开设置时停掉陪伴麦克风,避免后续克隆录音抢占麦克风
+            voiceRef.current?.stopListening();
+            setSettingsOpen(true);
+          }}
           onLogout={logout}
           onToggleVoice={() => setVoiceOn((v) => !v)}
         />
