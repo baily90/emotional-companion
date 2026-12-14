@@ -6,6 +6,11 @@ on:
   push:
     branches: [master]
 
+# 同一分支只保留最新一次部署:新提交会自动取消仍在跑/卡住的旧任务
+concurrency:
+  group: build-and-deploy-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   # ACR 个人版地址 + 命名空间 emotional-companion(需在 ACR 控制台先建好这个命名空间)
   REGISTRY: crpi-csvbaxkcha7nlevp.cn-shanghai.personal.cr.aliyuncs.com/emotional-companion
@@ -15,6 +20,7 @@ env:
 jobs:
   build-and-deploy:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - name: 检出代码
         uses: actions/checkout@v4
@@ -52,6 +58,16 @@ jobs:
             --build-arg NEXT_PUBLIC_AGENT_WS_URL=wss://agent.yanlong.ltd/api/ws/asr \
             -t ${{ env.REGISTRY }}/emotional-companion-web:${{ env.IMAGE_TAG }} apps/web
           docker push ${{ env.REGISTRY }}/emotional-companion-web:${{ env.IMAGE_TAG }}
+
+      # 服务器上的 compose 文件不会自动跟着仓库更新,这里先同步,保证网络/端口等改动生效
+      - name: 同步 compose 配置
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.ECS_HOST }}
+          username: root
+          key: ${{ secrets.ECS_SSH_KEY }}
+          source: docker-compose.prod.yml
+          target: /srv/emotional-companion
 
       - name: 部署到 ECS
         uses: appleboy/ssh-action@v1
