@@ -10,7 +10,8 @@ services:
       - default
       - mall_net
     ports:
-      - '4112:4112'
+      # 浏览器不再直连 agent，只由宿主 nginx 回环反代
+      - '127.0.0.1:4112:4112'
     healthcheck:
       test: ['CMD', 'node', '-e', "fetch('http://127.0.0.1:4112/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 15s
@@ -23,7 +24,8 @@ services:
     restart: unless-stopped
     env_file: .env.prod
     ports:
-      - '3001:3000'
+      # 只绑回环地址，HTTPS 入口交给宿主 nginx
+      - '127.0.0.1:3001:3000'
     depends_on:
       agent:
         condition: service_healthy

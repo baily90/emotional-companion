@@ -55,7 +55,7 @@ jobs:
       - name: 构建并推送 web
         run: |
           docker build -f apps/web/Dockerfile \
-            --build-arg NEXT_PUBLIC_AGENT_WS_URL=wss://agent.yanlong.ltd/api/ws/asr \
+            --build-arg NEXT_PUBLIC_AGENT_WS_URL=wss://emotional.yanlong.ltd/api/ws/asr \
             -t ${{ env.REGISTRY }}/emotional-companion-web:${{ env.IMAGE_TAG }} apps/web
           docker push ${{ env.REGISTRY }}/emotional-companion-web:${{ env.IMAGE_TAG }}
 

@@ -136,7 +136,7 @@ Web 侧对应 `/api/memory/profile`、`/api/memory/clear`,会先校验 JWT 再�
 - CI:`.github/workflows/deploy.yml`,push master 触发;先 `npm ci + typecheck + vitest`,再构建两个镜像推 ACR,最后 SSH 到 ECS 执行 compose。
 - 镜像:多阶段 `node:22-alpine`;web 使用 Next standalone,并显式复制 `public/`(AudioWorklet 需要)。
 - 编排:`docker-compose.prod.yml`;agent 加入外部网络 `mall_default` 直连共用 PostgreSQL;agent healthcheck 通过后 web 才启动。
-- TLS/域名(`app.yanlong.ltd`、`agent.yanlong.ltd`)由仓库外的反向代理负责。
+- TLS/域名由仓库外的反向代理负责:应用统一走 `emotional.yanlong.ltd`;`/api/ws/asr` 由宿主 nginx 反代到 agent(4112),agent 不再单独暴露公网域名。
 
 ## 10. 已知技术债
 

@@ -234,6 +234,6 @@ cd apps/agent && npm run typecheck
 ## 已知限制
 
 - 登录使用固定密码 `123`,仅适合内测;上线前需换成验证码/真实密码。
-- Agent 的 4112 端口与 `/api/ws/asr`、记忆接口目前无鉴权,建议只在内网暴露或加 JWT 校验。
+- Agent 的接口目前无鉴权:4112 只绑 `127.0.0.1`,浏览器经 `emotional.yanlong.ltd/api/ws/asr` 反代访问,记忆接口不对外;仍建议后续加 JWT / Origin 校验。
 - 语音链路目前是"整句 TTS",尚未做流式 PCM 合成。
-- 生产域名与 TLS 由仓库外的反向代理负责。
+- 生产域名与 TLS 由仓库外的反向代理负责(`emotional.yanlong.ltd`)。
