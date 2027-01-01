@@ -61,7 +61,7 @@ jobs:
 
       # 服务器上的 compose 文件不会自动跟着仓库更新,这里先同步,保证网络/端口等改动生效
       - name: 同步 compose 配置
-        uses: appleboy/scp-action@v0.1.7
+        uses: appleboy/scp-action@v1.0.0
         with:
           host: ${{ secrets.ECS_HOST }}
           username: root
